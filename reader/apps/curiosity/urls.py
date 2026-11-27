@@ -24,4 +24,9 @@ urlpatterns = [
          name="curiosity_nope"),
     # 清单页「已消化」
     path("curiosity/done/<int:pk>", views.done, name="curiosity_done"),
+    # 清单页就地补/改问题（无 AI 部分）
+    path("curiosity/question/<int:pk>", views.set_question,
+         name="curiosity_question"),
+    # 清单页「放回待深读」（撤销已消化）
+    path("curiosity/reopen/<int:pk>", views.reopen, name="curiosity_reopen"),
 ]

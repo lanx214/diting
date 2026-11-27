@@ -103,6 +103,8 @@ for name, url in (
     ("ask", reverse("curiosity:curiosity_ask", args=[1])),
     ("read", reverse("curiosity:curiosity_read", args=[1])),
     ("toggle", reverse("curiosity:curiosity_toggle", args=[1])),
+    ("question", reverse("curiosity:curiosity_question", args=[1])),
+    ("reopen", reverse("curiosity:curiosity_reopen", args=[1])),
     ("nope", reverse("curiosity:curiosity_nope", args=[1])),
     ("done", reverse("curiosity:curiosity_done", args=[1])),
 ):
@@ -156,6 +158,15 @@ yes(".act-btn" in css, "app.css 有 .act-btn 样式")
 yes(".col-acts" in css, "app.css 有 .col-acts 容器样式")
 yes(".act-btn.on" in css, "app.css 有已读态 .act-btn.on 样式")
 yes(".entry-row:not(.is-unread)" in css, "app.css 让已读行整行变灰")
+# 阶段 1 的无 AI 部分：就地补问题 + 撤销已消化
+yes("function questionEditor" in js, "app.js 有 questionEditor（就地补问题）")
+yes("/curiosity/question/" in js, "补问题走 /curiosity/question/")
+yes("/curiosity/reopen/" in js, "放回走 /curiosity/reopen/")
+yes(".q-input" in css, "app.css 有 .q-input 样式")
+lst = read("templates/curiosity/list.html")
+yes('class="btn btn-q"' in lst, "清单页有 ✎ 补问题按钮")
+yes("data-raw=" in lst, "清单页把原问题存在 data-raw（就地编辑用）")
+yes('class="btn btn-reopen"' in lst, "已消化的行有「放回」按钮")
 
 print()
 print(f"ok={ok} bad={bad}")

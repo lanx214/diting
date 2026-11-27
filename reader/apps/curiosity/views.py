@@ -162,6 +162,29 @@ def toggle(request, entry_id):
 
 
 @require_POST
+def set_question(request, pk):
+    """清单页就地补/改问题（2026-11-27 阶段 1 的无 AI 部分）。
+
+    ★ 为什么单独一个端点：`ask` 是「从阅读页收一条进来」，会连带标已读、记信号；
+      这里只是**改一个字段**，重放无害、不该有别的副作用。
+    """
+    question = (request.POST.get("question") or "").strip()[:500]
+    updated = Curiosity.objects.filter(pk=pk).update(question=question)
+    if not updated:
+        return httpkit.err("条目不存在", 404)
+    return httpkit.ok("已保存" if question else "问题已清空", id=pk, question=question)
+
+
+@require_POST
+def reopen(request, pk):
+    """把「已消化」放回待深读（误点/想再想想的退路）。"""
+    updated = Curiosity.objects.filter(pk=pk).update(state="open", done_at=None)
+    if not updated:
+        return httpkit.err("条目不存在", 404)
+    return httpkit.ok("已放回待深读", id=pk)
+
+
+@require_POST
 def done(request, pk):
     """清单页「已消化」。"""
     if not signals.mark_done(pk):

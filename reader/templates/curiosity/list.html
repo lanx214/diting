@@ -58,18 +58,20 @@
              title="打开原文">↗</a>
           {% endif %}
         </td>
-        <td class="c-q wrap">
-          {% if row.question %}{{ row.question }}{% else %}
-          <span class="meta">（还没写问题 —— 点一下就能补，阶段 1 支持就地编辑）</span>
-          {% endif %}
+        <td class="c-q wrap" data-cur="{{ row.id }}" data-raw="{{ row.question }}">
+          <span class="q-text">{% if row.question %}{{ row.question }}{% else %}<span class="meta">（还没写问题 —— 点 ✎ 补一句）</span>{% endif %}</span>
         </td>
         <td class="c-feed">{{ row.feed_title|default:"-" }}</td>
         <td class="c-time">{{ row.created_at|reldt }}</td>
         <td class="c-act">
+          <button type="button" class="btn btn-q" data-q="{{ row.id }}"
+                  title="补 / 改这条的好奇问题">✎</button>
           {% if row.state == "open" %}
           <button type="button" class="btn btn-done" data-done="{{ row.id }}"
                   title="看完了：从待深读里收起来">已消化</button>
           {% else %}
+          <button type="button" class="btn btn-reopen" data-reopen="{{ row.id }}"
+                  title="还想再想想：放回待深读">放回</button>
           <span class="tag st-done">已消化</span>
           {% endif %}
         </td>

@@ -1259,6 +1259,65 @@
     ta.focus();
   }
 
+  /* 好奇清单页的就地编辑器：把「我的问题」单元格换成 textarea（2026-11-27）。
+     ★ 用 textarea 而不是 contenteditable：问题里会带引号/尖括号，
+       contenteditable 的内联 HTML 容易把「<」当标签吞掉；textarea 只认纯文本。 */
+  function questionEditor(td) {
+    if (!td || td.querySelector(".q-edit")) return;
+    var raw = td.getAttribute("data-raw") || "";
+    var backup = td.innerHTML;
+    td.innerHTML =
+      '<div class="q-edit">' +
+      '  <textarea class="q-input" rows="3" maxlength="500" ' +
+      '    placeholder="我当时想搞清楚什么？"></textarea>' +
+      '  <div class="q-actions">' +
+      '    <button type="button" class="btn primary q-save">保存</button>' +
+      '    <button type="button" class="btn q-cancel">取消</button>' +
+      '  </div>' +
+      '</div>';
+    var ta = td.querySelector(".q-input");
+    ta.value = raw;
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    function restore() { td.innerHTML = backup; }
+    function showText(val) {
+      td.setAttribute("data-raw", val);
+      td.innerHTML = '<span class="q-text"></span>';
+      var span = td.querySelector(".q-text");
+      if (val) {
+        span.textContent = val;
+      } else {
+        span.className = "meta";
+        span.textContent = "（还没写问题 —— 点 ✎ 补一句）";
+      }
+    }
+    function save() {
+      var val = ta.value.trim();
+      var btn = td.querySelector(".q-save");
+      btn.disabled = true;
+      postForm("/curiosity/question/" + td.getAttribute("data-cur"), { question: val })
+        .then(function (res) {
+          if (res && res.ok) {
+            showText(typeof res.question === "string" ? res.question : val);
+            window.toast(res.detail || "已保存", 1200);
+            return;
+          }
+          btn.disabled = false;
+          window.toast((res && res.error) || "保存失败", 3000);
+        })
+        .catch(function () {
+          btn.disabled = false;
+          window.toast("保存失败（网络）", 3000);
+        });
+    }
+    td.querySelector(".q-save").addEventListener("click", save);
+    td.querySelector(".q-cancel").addEventListener("click", restore);
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.stopPropagation(); restore(); }
+      else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    });
+  }
+
   document.addEventListener("click", function (evt) {
     var act = evt.target.closest ? evt.target.closest(".act-btn") : null;
     if (act) {
@@ -1283,6 +1342,31 @@
         })
         .catch(function () {
           act.disabled = false;
+          window.toast("操作失败（网络）", 3000);
+        });
+      return;
+    }
+    /* 好奇清单页的「✎ 补/改问题」：就地编辑，不跳页、不弹窗（2026-11-27） */
+    var qBtn = evt.target.closest ? evt.target.closest(".btn-q") : null;
+    if (qBtn) {
+      evt.preventDefault();
+      var td = qBtn.closest("tr") ? qBtn.closest("tr").querySelector(".c-q") : null;
+      if (td) questionEditor(td);
+      return;
+    }
+    /* 好奇清单页的「放回」：撤销已消化 */
+    var reBtn = evt.target.closest ? evt.target.closest(".btn-reopen") : null;
+    if (reBtn) {
+      evt.preventDefault();
+      reBtn.disabled = true;
+      postForm("/curiosity/reopen/" + reBtn.getAttribute("data-reopen"), {})
+        .then(function (res) {
+          if (res && res.ok) { location.reload(); return; }
+          reBtn.disabled = false;
+          window.toast((res && res.error) || "操作失败", 3000);
+        })
+        .catch(function () {
+          reBtn.disabled = false;
           window.toast("操作失败（网络）", 3000);
         });
       return;
