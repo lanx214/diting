@@ -15,4 +15,7 @@ urlpatterns = [
     path("", include("prefs.urls")),
     # ★ 知识库页 —— 草稿审批（Gate 1）+ 已入库页浏览；文件读写在 core/wiki.py
     path("", include("wiki.urls")),
+    # ★ 好奇清单页 + 阅读页三个分流动作（? 好奇 / ✓ 已读 / ⊘ 不感兴趣）。
+    #   只写本地表（Curiosity / FeedSignal）与 Miniflux 的"已读"，不调 LLM。
+    path("", include("curiosity.urls")),
 ]

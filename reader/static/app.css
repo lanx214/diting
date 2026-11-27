@@ -2129,3 +2129,78 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
 @media (max-width: 900px) {
   .editor-container { grid-template-columns: 1fr; }
 }
+
+/* ================= 阅读页行内动作（好奇 / 已读 / 不感兴趣，2026-11-27） =================
+   ★ 为什么和 .star-btn 分开写、不复用同一个类：
+     、星标是"领域内、待处理"的强动作（现在是 ★），这三个是"分流"：
+     好奇进清单、已读消掉、不感兴趣记账。语义不同，配色也该不同 ——
+     星标 hover 是琥珀色（"重点"），好奇 hover 是紫色（"探索"），
+     已读是绿色（"完成"），不感兴趣是告警红（"排除"）。
+   ★ 默认颜色比星标更淡：#b8b7ae 而不是 #c9c8c0 —— 一行里四个图标，
+     星标状态是**常驻可见**的（★/☆），另外三个只在 hover 时显形就够，
+     否则整列图标会把标题的注意力抢走。 */
+.col-acts {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  align-self: center;
+}
+.act-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: #b8b7ae;
+  cursor: pointer;
+}
+.act-btn:hover { background: #eceae3; color: var(--text); }
+/* 键盘可达：光靠 hover 变色，Tab 过来时看不出焦点在哪 */
+.act-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.act-btn[data-act="curious"]:hover { color: #7a5af8; }
+.act-btn[data-act="read"]:hover { color: #1a7f37; }
+.act-btn[data-act="nope"]:hover { color: var(--warn); }
+/* 「不感兴趣」是唯一会写出"负面"记录的按钮：鼠标停在上面时给一层很淡的红底，
+   让它在三连图标里显眼一点（误点成本最高）。 */
+.act-btn[data-act="nope"]:hover { background: rgba(180, 60, 50, .08); }
+/* ★ 已读行（2026-11-27 用户要求，对齐 Miniflux）：标完不消失，整行淡下去，
+   再点 ✓ 退回未读 —— 所以已读状态必须在**行**上看得见，不能靠"行不见了"表达。 */
+.entry-row:not(.is-unread) .col-title,
+.entry-row:not(.is-unread) .col-feed,
+.entry-row:not(.is-unread) .col-time { color: var(--muted); }
+.entry-row:not(.is-unread):hover .col-title { color: var(--text); }
+/* 已读行的 ⊘ 是空动作（它本身就是"标已读 + 记账"），藏起来比让人点了没反应好 */
+.entry-row:not(.is-unread) .act-btn[data-act="nope"] { display: none; }
+/* ✓ 的"已读"状态：绿色常驻，让"这条我标过"一眼可见（未读行 hover 才是绿） */
+.act-btn.on[data-act="read"] { color: #1a7f37; }
+.act-btn.on[data-act="read"]:hover { background: rgba(26, 127, 55, .10); }
+
+/* ================= 好奇清单页（/curiosity/，2026-11-27） =================
+   复用 .grid / .chip / .page 骨架，只补列宽：「文章」要有标题的余量，
+   「我的问题」是正文（可换行，走 .grid td.wrap 的既有规则）。 */
+.grid .c-title { width: 34%; }
+.grid .c-q { width: 36%; }
+.grid .c-feed { width: 14%; }
+.grid .c-time { width: 9%; white-space: nowrap; }
+.grid .c-act { width: 7%; white-space: nowrap; }
+.grid .c-title a { color: var(--text); text-decoration: none; }
+.grid .c-title a:hover { color: var(--accent); text-decoration: underline; }
+.grid .c-title a.meta { margin-left: 6px; }
+.btn-done { font-size: 12px; padding: 3px 9px; }
+
+/* 「这条好奇在问什么？」小浮层（app.js::curiosityDialog）：
+   复用 .modal 骨架，只收窄宽度 —— 问题输入框不需要 640px。 */
+.cur-dialog { width: min(520px, 92vw); }
+.cur-dialog-title {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.cur-dialog .cur-question { min-height: 96px; }

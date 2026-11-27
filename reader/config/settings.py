@@ -71,6 +71,10 @@ INSTALLED_APPS = [
     # ★ 知识库页（/wiki：草稿审批 + 已入库页浏览）。本 app 不调 LLM、不碰库，
     #   一切文件读写在 core/wiki.py —— 所以「审批这条链」能离线单测。
     "wiki",
+    # ★ 好奇清单（/curiosity：阅读页 `?` 收「领域外但想深挖」的问题）。
+    #   模型在 core（Curiosity / FeedSignal），这里只放页面与三个动作端点；
+    #   不调 LLM —— 作答闭环是阶段 1 的事。
+    "curiosity",
 ]
 
 MIDDLEWARE = [

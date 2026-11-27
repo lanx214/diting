@@ -33,6 +33,27 @@
       </span>
       <span class="col-time">{{ row.entry.published_at|reldt }}</span>
     </div>
+    {% comment %}
+    ★ 三个动作排在时间之后（2026-11-27）：?
+        好奇（记问题 + 标已读）、✓ 已读、⊘ 不感兴趣。
+    ★ 2026-11-27 用户要求改成 Miniflux 的手感：标完已读**行留在原地变灰**，
+      再点一次 ✓ 退回未读。所以这里三个按钮**始终渲染**：
+        · ✓ 在已读行上带 `.on`（实心状态），title 变成「标记为未读」
+        · ⊘ 在已读行上由 CSS 隐藏（对已读行点它等于空动作）
+      行的已读/未读是 `.is-unread` class + `data-unread` 属性，app.js 就地翻转，
+      不重拉列表 —— 重拉会把行从「未读」筛选里挤出去，正是用户不想要的行为。
+    {% endcomment %}
+    <span class="col-acts">
+      <button type="button" class="act-btn" data-act="curious"
+              data-entry="{{ row.entry.id }}"
+              title="好奇：记下一个想深挖的问题（同时标已读）">?</button>
+      <button type="button" class="act-btn {% if not row.entry.unread %}on{% endif %}"
+              data-act="read" data-entry="{{ row.entry.id }}"
+              title="{% if row.entry.unread %}标记为已读{% else %}标记为未读{% endif %}">✓</button>
+      <button type="button" class="act-btn" data-act="nope"
+              data-entry="{{ row.entry.id }}"
+              title="不感兴趣：标已读并记一条信号（只用于源的建议，不影响兴趣画像）">⊘</button>
+    </span>
   </div>
   <div class="entry-detail" id="detail-{{ row.entry.id }}" hidden></div>
 </div>

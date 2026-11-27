@@ -529,8 +529,10 @@
           window.toast("标记为未读失败：" + ((r && r.error) || "未知错误"), 6000);
           return;
         }
-        window.toast("已标记为未读，正在刷新…", 2000);
-        setTimeout(function () { location.reload(); }, 400);
+        window.toast("已标记为未读", 1800);
+        /* 2026-11-27：不再整页 reload —— 只换列表（当前筛选是「已读」时该行才会消失，
+           「全部」筛选下它原地留着，滚动位置不该被打断）。 */
+        refreshListInPlace();
       }).catch(function () { window.toast("标记为未读失败，请重试", 6000); });
     } else if (item.act === "level") {
       if (item.level === 0 && !confirm("设为 L0 会标为已读（从视野消失），确定？")) return;
@@ -1144,6 +1146,164 @@
         window.toast("保存失败（网络）", 3000);
       });
   };
+
+  /* ---------------- 行内分流动作：? 好奇 / ✓ 已读 / ⊘ 不感兴趣 ----------------
+     ★ 为什么不用 htmx（不像星标那样 hx-post + outerHTML 换自己）：
+       这三个动作都会**标已读**，也就是"这条还在不在当前列表里"会变 ——
+       局部换一个按钮解决不了，得整个列表重算。
+     ★ 但**不能整页 reload**（2026-11-27 用户反馈：点一下整页跳，滚动位置和
+       展开态全丢，和 miniflux/Inoreader 的手感完全不同）。改成：
+       只换 `#entry-list` 的内容（`reloadEntries()` 走 /hx/entries，OOB 顺带更新
+       树上的未读数和工具栏标题），页面本身不重载。
+     ★ 好奇先问一句"你想搞清楚什么"：用浮层而不是 window.prompt。
+       prompt 是浏览器模态、不能样式化、长句会被输入框截断（看不全自己写了什么）。 */
+  function refreshListInPlace() {
+    /* 阅读页：只换列表；其他页（清单页、/costs…）没有 #entry-list，才退回整页 */
+    if (document.getElementById("entry-list") && window.htmx) {
+      reloadEntries();
+      return;
+    }
+    setTimeout(function () { location.reload(); }, 420);
+  }
+
+  /* ★ 2026-11-27 再改：动作成功后**不再重拉列表**。
+     用户要的是 Miniflux 手感 —— 标已读后行留在原地变灰，再点一次 ✓ 退回未读。
+     重拉 /hx/entries 会把这行从「未读」筛选里挤出去（那正是"点一下行消失"的老行为）。
+     所以只翻当前行的 .is-unread / data-unread + ✓ 的 on 态，再刷左栏计数。 */
+  function applyReadState(row, unread) {
+    if (!row) return;
+    row.dataset.unread = unread ? "1" : "0";
+    row.classList.toggle("is-unread", !!unread);
+    var btn = row.querySelector('.act-btn[data-act="read"]');
+    if (btn) {
+      btn.classList.toggle("on", !unread);
+      btn.title = unread ? "标记为已读" : "标记为未读";
+      btn.disabled = false;
+    }
+  }
+
+  /* 左栏未读数（全部文章 / 每个源）是服务端算的：行内改完得让它们跟上。
+     只换 #tree，不碰 #entry-list —— 列表一旦重算，刚标已读的行就会被筛走。 */
+  function refreshTreeCounts() {
+    if (!window.htmx || !document.getElementById("tree")) return;
+    window.htmx.ajax("GET", "/hx/tree" + location.search,
+      { target: "#tree", swap: "outerHTML" });
+  }
+
+  function afterAct(res, row, unread) {
+    if (res && res.ok) {
+      window.toast(res.detail || "已处理", 1200);
+      var state = typeof unread === "boolean" ? unread : res.unread;
+      if (row && typeof state === "boolean") {
+        applyReadState(row, state);
+        refreshTreeCounts();
+        return;
+      }
+      refreshListInPlace();
+      return;
+    }
+    if (row) {
+      var back = row.querySelector('.act-btn[data-act="read"]');
+      if (back) back.disabled = false;
+    }
+    window.toast((res && res.error) || "操作失败", 4000);
+  }
+
+  function curiosityDialog(entryId, title, row) {
+    var root = document.getElementById("modal-root");
+    if (!root) return;
+    var layer = document.createElement("div");
+    layer.className = "modal-layer";
+    layer.style.zIndex = 80;
+    /* ★ 结构写成静态字符串是安全的：里面没有任何用户数据。
+       文章标题会含 < > & 等字符，所以标题单独用 textContent 填。 */
+    layer.innerHTML =
+      '<div class="modal-backdrop"></div>' +
+      '<div class="modal cur-dialog" role="dialog" aria-modal="true">' +
+      '  <div class="modal-head"><b>这条好奇在问什么？</b></div>' +
+      '  <div class="modal-body">' +
+      '    <p class="cur-dialog-title"></p>' +
+      '    <textarea class="cur-question" rows="4" maxlength="500" ' +
+      '      placeholder="比如：这个方法能搬到我的场景吗？作者为什么反对 X？"></textarea>' +
+      '    <p class="hint">留空也能记下 —— 清单里会显示「还没写问题」。' +
+      '       记下来后会同时把这篇文章标为已读。</p>' +
+      '  </div>' +
+      '  <div class="modal-foot">' +
+      '    <button type="button" class="btn cur-cancel">取消</button>' +
+      '    <button type="button" class="btn primary cur-ok">记下来</button>' +
+      '  </div>' +
+      '</div>';
+    layer.querySelector(".cur-dialog-title").textContent = title || "";
+    root.appendChild(layer);
+    var ta = layer.querySelector(".cur-question");
+    var okBtn = layer.querySelector(".cur-ok");
+    function close() { layer.remove(); }
+    layer.querySelector(".cur-cancel").addEventListener("click", close);
+    layer.querySelector(".modal-backdrop").addEventListener("click", close);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+    }, { once: true });
+    okBtn.addEventListener("click", function () {
+      okBtn.disabled = true;
+      postForm("/curiosity/ask/" + entryId, { question: ta.value })
+        .then(function (res) {
+          if (res && res.ok) { close(); afterAct(res, row, false); return; }
+          okBtn.disabled = false;
+          window.toast((res && res.error) || "记下来失败", 4000);
+        })
+        .catch(function () {
+          okBtn.disabled = false;
+          window.toast("记下来失败（网络）", 3000);
+        });
+    });
+    ta.focus();
+  }
+
+  document.addEventListener("click", function (evt) {
+    var act = evt.target.closest ? evt.target.closest(".act-btn") : null;
+    if (act) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      var id = act.getAttribute("data-entry");
+      var kind = act.getAttribute("data-act");
+      if (!id) return;
+      var rowEl = act.closest ? act.closest(".entry-row") : null;
+      if (kind === "curious") {
+        var titleEl = rowEl ? rowEl.querySelector(".col-title") : null;
+        curiosityDialog(id, titleEl ? titleEl.textContent.trim() : "", rowEl);
+        return;
+      }
+      /* ✓ = 翻转（未读 ↔ 已读，靠 /curiosity/toggle）；⊘ = 标已读 + 记 not_interested */
+      var url = kind === "read" ? "/curiosity/toggle/" + id
+                                : "/curiosity/nope/" + id;
+      act.disabled = true;
+      postForm(url, {})
+        .then(function (res) {
+          afterAct(res, rowEl, kind === "nope" ? false : undefined);
+        })
+        .catch(function () {
+          act.disabled = false;
+          window.toast("操作失败（网络）", 3000);
+        });
+      return;
+    }
+    /* 好奇清单页的「已消化」：同页刷新即可 */
+    var doneBtn = evt.target.closest ? evt.target.closest(".btn-done") : null;
+    if (doneBtn) {
+      evt.preventDefault();
+      doneBtn.disabled = true;
+      postForm("/curiosity/done/" + doneBtn.getAttribute("data-done"), {})
+        .then(function (res) {
+          if (res && res.ok) { location.reload(); return; }
+          doneBtn.disabled = false;
+          window.toast((res && res.error) || "操作失败", 3000);
+        })
+        .catch(function () {
+          doneBtn.disabled = false;
+          window.toast("操作失败（网络）", 3000);
+        });
+    }
+  });
 
   document.addEventListener("contextmenu", function (evt) {
     /* ★ 展开的详情区（正文 / 标题 / 相关页 / 工具浮窗）右键交还浏览器原生菜单：

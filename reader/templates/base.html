@@ -60,6 +60,20 @@
         </svg>
         <span>知识</span>
       </a>
+      {% comment %}
+      好奇清单：阅读页点 ? 收进来的「领域外但想深挖」的问题。
+      放「知识」后面 —— 它和知识库都是「我留下的东西」，但入口更靠前，
+      因为它是**待处理队列**（要回来看的），不是档案。
+      {% endcomment %}
+      <a class="rail-item {% if '/curiosity' in request.path %}active{% endif %}" href="/curiosity/" title="好奇清单">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 9a3 3 0 1 1 4.5 2.6c-.9.5-1.5 1.4-1.5 2.4v.5"/>
+          <circle cx="12" cy="18.5" r="1.15"/>
+          <path d="M12 3v1.5"/>
+        </svg>
+        <span>好奇</span>
+      </a>
       {# ★ 日志页：只读 data/logs/*.log。放 rail 上是因为"出问题想看一眼"必须一键可达 #}
       <a class="rail-item {% if '/logs' in request.path %}active{% endif %}" href="/logs" title="日志">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"

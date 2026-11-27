@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% load reader_tags %}
+
+{% block title %}好奇清单{% endblock %}
+
+{% comment %}
+好奇清单（2026-11-27）：阅读页点 `?` 收进来的「领域外但想深挖」的问题。
+
+★ 这个页面是**只读的队列**，不是笔记编辑器：
+  - 只展示「哪篇文章 / 我当时问了什么 / 什么时候记的」，能打开原文、能标已消化；
+  - 作答、追问、AI 整理属于阶段 1，不在这里提前铺。
+★ 为什么按「待深读」默认筛选：好奇清单的价值是"我还没处理的东西"，
+  已消化的默认收起来，否则过一个月它又变成一堆没用的列表。
+★ 为什么快照标题/来源：Miniflux 会按 CLEANUP_ARCHIVE_* 清掉老文章，
+  那时只剩 entry_id 就完全看不出这是哪篇（见 core/models.py 的说明）。
+{% endcomment %}
+
+{% block content %}
+<div class="page">
+  <div class="page-head">
+    <h2>好奇清单</h2>
+    <div class="page-actions">
+      {% for key, label in state_filters %}
+      <a class="chip {% if state == key %}on{% endif %}"
+         href="/curiosity/?state={{ key }}"
+         title="{% if key == 'open' %}还没处理的好奇{% elif key == 'done' %}已经消化的{% else %}全部{% endif %}">
+        {{ label }}
+        <span class="chip-n">{% if key == 'open' %}{{ open_n }}{% elif key == 'done' %}{{ done_n }}{% else %}{{ total }}{% endif %}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <p class="meta">
+    好奇 = <b>领域外、但我想深挖</b>的问题（星标 = 领域内、待处理）。
+    点 `?` 时会同时标已读 —— 所以这里收的是「以后要回来处理」的入口，
+    而不是又一份未读列表。共 <b>{{ total }}</b> 条，待深读 <b>{{ open_n }}</b> 条。
+  </p>
+
+  {% if rows %}
+  <table class="grid">
+    <thead>
+      <tr>
+        <th class="c-title">文章</th>
+        <th class="c-q">我的问题</th>
+        <th class="c-feed">来源</th>
+        <th class="c-time">记录于</th>
+        <th class="c-act">动作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="c-title">
+          <a href="/?open={{ row.entry_id }}" title="在阅读器里打开这条">{{ row.title|default:"（无标题）" }}</a>
+          {% if row.url %}
+          <a class="meta" href="{{ row.url }}" target="_blank" rel="noopener noreferrer"
+             title="打开原文">↗</a>
+          {% endif %}
+        </td>
+        <td class="c-q wrap">
+          {% if row.question %}{{ row.question }}{% else %}
+          <span class="meta">（还没写问题 —— 点一下就能补，阶段 1 支持就地编辑）</span>
+          {% endif %}
+        </td>
+        <td class="c-feed">{{ row.feed_title|default:"-" }}</td>
+        <td class="c-time">{{ row.created_at|reldt }}</td>
+        <td class="c-act">
+          {% if row.state == "open" %}
+          <button type="button" class="btn btn-done" data-done="{{ row.id }}"
+                  title="看完了：从待深读里收起来">已消化</button>
+          {% else %}
+          <span class="tag st-done">已消化</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if rows|length >= list_limit %}
+  <p class="meta">只显示前 {{ list_limit }} 条 —— 队列已经很长了，先消化再继续加。</p>
+  {% endif %}
+  {% else %}
+  <div class="empty">
+    {% if state == "done" %}还没有标过「已消化」的条目。
+    {% elif total %}没有待深读的条目 —— 都消化完了。
+    {% else %}还没有好奇条目。在阅读页点一条文章右侧的 <b>?</b> 就能记下来。{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -711,3 +711,94 @@ class IngestCandidate(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()}·{self.claim[:24]}"
+
+
+# ============================================================================
+# 好奇清单 / 行为信号（2026-11-27）
+# ----------------------------------------------------------------------------
+# ★ 为什么好奇不用 Miniflux 的自定义分类或星标来存：
+#   Miniflux 2.3.x 没有可扩展字段（entries 只有 starred 一个布尔，没有 tags /
+#   bookmarks 表），而我们要存的是「一句自己的问题」+「是否已消化」。
+#   所以这张本地表是唯一真相层；「已读」仍由 Miniflux 负责（点 ? 时一并标已读），
+#   这里不重复存状态，避免两边打架。
+# ★ 为什么 snapshot 标题 / 来源 / 链接：
+#   Miniflux 的 CLEANUP_ARCHIVE_* 会把老文章清掉，而好奇清单是「以后还要回来
+#   处理」的清单 —— 只剩一个 entry_id 的话，文章一被清就什么都看不出来了。
+# ★ 为什么 question 允许为空：
+#   「先记下来、问题待会儿再写」是真实用法（读到一半被打断）。空问题不该被
+#   拒绝，清单页会把空问题显示成「（还没写问题）」提示补。
+# ============================================================================
+CURIOSITY_STATES = (
+    ("open", "待深读"),
+    ("done", "已消化"),
+)
+
+
+class Curiosity(models.Model):
+    entry_id = models.IntegerField(db_index=True)
+    feed_id = models.IntegerField(default=0, db_index=True)
+    feed_title = models.CharField(max_length=255, blank=True, default="")
+    title = models.CharField(max_length=500, blank=True, default="")
+    url = models.CharField(max_length=1000, blank=True, default="")
+    question = models.TextField(blank=True, default="")
+    published_at = models.DateTimeField(null=True, blank=True)
+    state = models.CharField(max_length=8, choices=CURIOSITY_STATES,
+                             default="open", db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    done_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["state", "created_at"])]
+        # ★ 一篇只留一条：再点一次 ? 是「改问题」，不是「再记一条」。
+        #   （清单页按文章去重才对得上「我要回来处理哪些文章」这个用途。）
+        constraints = [
+            models.UniqueConstraint(fields=["entry_id"],
+                                    name="uniq_curiosity_entry"),
+        ]
+
+    def __str__(self):
+        return f"好奇·{self.title[:24]}"
+
+
+# ============================================================================
+# 行为信号（2026-11-27）
+# ----------------------------------------------------------------------------
+# ★ 这是「画像提案」的原料表，不是操作日志：不记 UI 点击，只记四种有语义的动作。
+# ★ read / not_interested **不进画像**：
+#   read 是中性确认（不代表任何兴趣方向的证据，反过来说"我读了"太弱）；
+#   not_interested 太粗糙 —— "领域外"很容易被误记成"不喜欢"，用它训练会把
+#   画像越收越窄。两者照样记账，留给未来的「源级建议」用。
+#   见 PROFILE_ACTIONS 与 core/signals.py 顶部的说明。
+# ============================================================================
+SIGNAL_ACTIONS = (
+    ("curious", "好奇"),
+    ("star", "星标"),
+    ("read", "已读"),
+    ("not_interested", "不感兴趣"),
+)
+
+# ★ 只有这两个动作会进画像：curious → 「探索兴趣」，star → 「核心研究域」。
+#   ★★ 改这个元组前先回忆 2026-10-15 那次事故（画像里混进非读者信号导致分层
+#   失效，见 scripts/verify_prompt_layering.py 头部）。
+PROFILE_ACTIONS = ("curious", "star")
+
+
+class FeedSignal(models.Model):
+    entry_id = models.IntegerField(db_index=True)
+    feed_id = models.IntegerField(default=0, db_index=True)
+    action = models.CharField(max_length=16, choices=SIGNAL_ACTIONS,
+                              db_index=True)
+    note = models.CharField(max_length=200, blank=True, default="")
+    source = models.CharField(max_length=12, default="reader")
+    # ★ 时间由调用方显式写入（timezone.now()），不用 auto_now_add：
+    #   回填/补记历史信号时要能指定时刻，和 StarEvent.ts 同一个理由。
+    ts = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-ts", "-id"]
+        indexes = [models.Index(fields=["action", "ts"])]
+
+    def __str__(self):
+        return f"{self.get_action_display()}·{self.entry_id}"

@@ -12,6 +12,7 @@ from django.views.decorators.http import require_POST
 
 from core import clicktrack, httpkit, promptspec
 from core import refreshjob
+from core import signals as signals_core
 from core import translate as translate_core
 from core import triage as triage_core
 from core import readergroups as rgroups
@@ -693,6 +694,11 @@ def hx_star(request, entry_id):
         starred = entry.starred
     else:
         _record_star(entry, starred)      # 只有真正改成 `want` 才记账
+        # ★ 星标同时记一条画像信号（2026-11-27）：「核心研究域」那一段就靠它。
+        #   取消星标不反向记 —— 画像原料只要"我认定过什么"，减法交给提案时的
+        #   人工确认（阶段 2），不在流水里预先扣。
+        if starred:
+            signals_core.record(entry, "star")
     return render(request, "reader/_star.html", {"entry_id": entry_id, "starred": starred})
 
 
