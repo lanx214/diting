@@ -33,18 +33,23 @@ def record(entry, action: str, note: str = "", source: str = "reader"):
         # ★ 拼错的动作名宁可炸在开发期，也不要静默落一张读不懂的表
         raise ValueError("未知的信号动作：%r（可选：%s）"
                          % (action, ", ".join(sorted(ACTION_VALUES))))
+    return record_for(entry.id, getattr(entry, "feed_id", 0), action,
+                      note=note, source=source)
+
+
+def record_for(entry_id, feed_id, action: str, note: str = "", source: str = "reader"):
+    """同 `record()`，但只接受 id/feed_id —— 手工调级这类拿不到 Entry 对象的场景用。"""
     try:
         return FeedSignal.objects.create(
-            entry_id=int(entry.id),
-            feed_id=int(getattr(entry, "feed_id", 0) or 0),
+            entry_id=int(entry_id),
+            feed_id=int(feed_id or 0),
             action=action,
             note=(note or "")[:200],
             source=source,
             ts=timezone.now(),
         )
     except Exception as exc:  # noqa: BLE001  记账失败不影响用户看到的结果
-        log.warning("信号未记录 entry=%s action=%s：%s",
-                    getattr(entry, "id", "?"), action, exc)
+        log.warning("信号未记录 entry=%s action=%s：%s", entry_id, action, exc)
         return None
 
 

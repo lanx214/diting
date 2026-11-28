@@ -196,6 +196,17 @@ def set_level(request):
             },
         )
         done += 1
+        # ★ 手工调级也是一条行为信号：阶段 2 的判据提案要靠它对照「模型判的她改了」。
+        #   进不进画像由 core.signals.PROFILE_ACTIONS 决定，改这里不需要动画像逻辑。
+        try:
+            from core import signals as signals_core
+            signals_core.record_for(
+                eid, row.feed_id if row else 0, "level",
+                note="手工调级 L%s%s" % (level, "" if prev is None else "←L%s" % prev),
+                source="manual",
+            )
+        except Exception as exc:  # noqa: BLE001  记账失败不影响调级结果
+            log.warning("调级信号未记录 entry=%s：%s", eid, exc)
         try:
             if level == 0:
                 marked += ds.mark_read([eid]) or 0

@@ -776,6 +776,7 @@ SIGNAL_ACTIONS = (
     ("star", "星标"),
     ("read", "已读"),
     ("not_interested", "不感兴趣"),
+    ("level", "调级"),
 )
 
 # ★ 只有这两个动作会进画像：curious → 「探索兴趣」，star → 「核心研究域」。

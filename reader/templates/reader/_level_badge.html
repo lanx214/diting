@@ -9,4 +9,5 @@
   是模型判的、也可能是零成本默认来的，两者都写出来会把列表变成分级报表；
   需要确认时 hover 一下就有（依据文字来自 rating_basis）。
 {% endcomment %}
-<span class="lv {{ row.badge_css }}" title="{{ row.basis }}">L{{ row.level }}</span>
+<span class="lv {{ row.badge_css }}"
+      title="{% if row.level == 3 %}L3 重点：值得立刻看，带可行动信息{% elif row.level == 2 %}L2 关注：相关，值得读但不急{% elif row.level == 1 %}L1 普通：备查，价值有限{% else %}L0 忽略：无信息价值，已自动标已读{% endif %}｜{{ row.basis }}">L{{ row.level }}</span>

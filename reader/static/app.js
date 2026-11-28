@@ -1134,6 +1134,74 @@
     });
   };
 
+  /* ---- 批量调级（2026-11-28） ------------------------------------------
+   * 勾选框在 _row.html 里（.row-sel），选中的 id 收在 DOM 上，不额外存状态：
+   * 列表被 htmx 换掉后勾选自然清空，这比维护一个 Set 更不容易和 DOM 打架。
+   * 调级走 POST /triage/level（entry_ids 逗号串），与点徽标选级别是同一个端点。
+   */
+  var SEL_BAR = null;
+  function selIds() {
+    return Array.prototype.map.call(
+      document.querySelectorAll(".row-sel:checked"),
+      function (el) { return el.getAttribute("data-entry"); }
+    );
+  }
+  function ensureSelBar() {
+    if (SEL_BAR) return SEL_BAR;
+    SEL_BAR = document.createElement("div");
+    SEL_BAR.className = "sel-bar";
+    SEL_BAR.innerHTML =
+      '<span class="sel-n"></span>' +
+      '<button type="button" class="btn sel-lv" data-lv="3">L3 重点</button>' +
+      '<button type="button" class="btn sel-lv" data-lv="2">L2 关注</button>' +
+      '<button type="button" class="btn sel-lv" data-lv="1">L1 普通</button>' +
+      '<button type="button" class="btn sel-lv" data-lv="0">L0 忽略</button>' +
+      '<button type="button" class="btn sel-clear">清除</button>';
+    document.body.appendChild(SEL_BAR);
+    return SEL_BAR;
+  }
+  function updateSelBar() {
+    var ids = selIds();
+    var bar = ensureSelBar();
+    bar.classList.toggle("on", ids.length > 0);
+    if (ids.length) {
+      bar.querySelector(".sel-n").textContent = "已选 " + ids.length + " 条";
+    }
+  }
+  document.addEventListener("change", function (ev) {
+    var t = ev.target;
+    if (t && t.classList && t.classList.contains("row-sel")) updateSelBar();
+  });
+  document.addEventListener("click", function (ev) {
+    var t = ev.target.closest ? ev.target : null;
+    if (!t) return;
+    var lvBtn = t.closest(".sel-lv");
+    if (lvBtn) {
+      var ids = selIds();
+      if (!ids.length) return;
+      var lv = parseInt(lvBtn.getAttribute("data-lv"), 10);
+      if (lv === 0 && !window.confirm("把选中的 " + ids.length + " 条设为 L0？\n这会把它们同时标为已读。")) return;
+      postForm("/triage/level", {
+        entry_ids: ids.join(","),
+        level: lv,
+        note: "批量调级"
+      }).then(function (res) {
+        if (res && res.ok) {
+          window.toast("已把 " + (res.updated || ids.length) + " 条改为 L" + lv, 1800);
+          setTimeout(function () { location.reload(); }, 600);
+        } else {
+          window.toast((res && (res.error || res.err)) || "调级失败", 4000);
+        }
+      });
+      return;
+    }
+    if (t.closest(".sel-clear")) {
+      Array.prototype.forEach.call(document.querySelectorAll(".row-sel:checked"),
+        function (el) { el.checked = false; });
+      updateSelBar();
+    }
+  });
+
   function prefsAiCount() {
     var sec = document.querySelector('.pref-group[data-g="ai"]');
     if (!sec) return;
