@@ -12,6 +12,7 @@ import logging
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import timedelta
 from urllib.request import Request
 
@@ -24,6 +25,26 @@ log = logging.getLogger(__name__)
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _last_call = [0.0]
 THROTTLE = 0.5
+
+
+# OpenAI 兼容端点的通用请求头。★ 2026-11-27（接 OpenCode Go 时踩出来的）：
+#   · `x-opencode-session` 是 Go 网关的**硬要求**，缺了直接 HTTP 400
+#     `{"type":"MissingSessionID","message":"Request is missing x-opencode-session
+#     and cannot be routed efficiently."}` —— 不是建议，是路由键
+#   · 默认 UA（Python-urllib/3.x）会被 Cloudflare 判断成非预期客户端，403；
+#     带上自有 UA 后同一个请求立刻正常
+#   · 会话 ID 只按进程稳定：Go 用它做路由与 prompt 缓存，进程内恒定即可命中缓存；
+#     将来对话流要更细的分桶，把这里换成按 conversation id 生成
+_USER_AGENT = "diting-reader/0.1"
+_SESSION_ID = "ses_" + uuid.uuid4().hex
+
+
+def request_headers(key: str) -> dict:
+    """所有对外 LLM 请求共用的头（两处 urlopen 都必须用它）。"""
+    return {"Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": _USER_AGENT,
+            "x-opencode-session": _SESSION_ID}
 
 
 def provider_cfg(provider: str = None) -> dict:
@@ -83,8 +104,7 @@ def chat(messages, *, provider=None, model=None, temperature=0.1,
             _throttle()
             req = Request(cfg["base"] + "/chat/completions",
                           data=json.dumps(payload).encode(),
-                          headers={"Authorization": f"Bearer {key}",
-                                   "Content-Type": "application/json"})
+                          headers=request_headers(key))
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = json.load(r)
             usage = data.get("usage") or {}
@@ -107,6 +127,14 @@ def chat(messages, *, provider=None, model=None, temperature=0.1,
                 raise ValueError(f"空响应：HTTP 200 但 choices={len(choices)}、"
                                  f"content={len(content)} 字、usage={bool(usage)}、"
                                  f"tool_calls={len(tool_calls)}")
+            # ★★ 第二种静默失败（2026-11-27 实测 OpenCode Go 网关）：
+            #    推理模型把 max_tokens 全花在 reasoning 上 → content="" 但 usage 非空、
+            #    finish_reason="length"。上一行的判据会放行 → 调用方拿到空文本当成功，
+            #    解析零票 → fail-open，账上还记了钱。这里必须当错误重试。
+            if not content and not tool_calls and (choice.get("finish_reason") == "length"):
+                raise ValueError(f"空响应：finish_reason=length（token 被推理吃光），"
+                                 f"completion={usage.get('completion_tokens')}、"
+                                 f"reasoning={(usage.get('completion_tokens_details') or {}).get('reasoning_tokens')}")
             tries = attempt + 1
             # ★ deepseek-flash / *-reasoner 是**推理模型**：推理链走 reasoning_content，
             #   但它的 token **计入 completion_tokens**，与正式回答共享 max_tokens 预算。
@@ -117,7 +145,12 @@ def chat(messages, *, provider=None, model=None, temperature=0.1,
                                      or usage.get("prompt_eval_count") or 0),
                 "completion_tokens": int(usage.get("completion_tokens")
                                          or usage.get("eval_count") or 0),
-                "cached_tokens": int(usage.get("prompt_cache_hit_tokens") or 0),
+                # ★ 缓存读的字段名随网关变：DeepSeek 原生是 prompt_cache_hit_tokens，
+                #   OpenAI 方言（含 OpenCode Go 转发）是 prompt_tokens_details.cached_tokens。
+                #   少了这一支，缓存省下的钱会被当成全价 → 成本虚高。
+                "cached_tokens": int(
+                    usage.get("prompt_cache_hit_tokens")
+                    or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
                 "cache_miss_tokens": int(usage.get("prompt_cache_miss_tokens") or 0),
                 "reasoning_tokens": int(
                     (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0),
@@ -192,8 +225,7 @@ def chat_stream(messages, *, provider=None, model=None, temperature=0.1,
     try:
         req = Request(cfg["base"] + "/chat/completions",
                       data=json.dumps(payload).encode(),
-                      headers={"Authorization": f"Bearer {key}",
-                               "Content-Type": "application/json"})
+                      headers=request_headers(key))
         with urllib.request.urlopen(req, timeout=timeout) as r:
             for raw in r:
                 line = raw.decode("utf-8", "replace").strip()

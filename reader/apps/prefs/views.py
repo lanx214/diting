@@ -133,10 +133,32 @@ def _rows():
     return groups
 
 
+def _ai_rows():
+    """AI 作用域：所有源 + 是否已允许调模型。
+
+    ★ 源列表走 triage._feed_index()（分级/列表页同一份索引），不另建一次 Miniflux
+      请求；它失败时退回空列表 + 提示，而不是整页 500 —— 设置页不该被网络拖死。
+    """
+    from core import ai_scope, triage
+
+    try:
+        nodes, _cats = triage._feed_index()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("设置页取源列表失败：%s", exc)
+        return {"rows": [], "on_n": 0, "error": str(exc)[:200]}
+    on = ai_scope.enabled_ids()
+    rows = []
+    for fid, node in (nodes or {}).items():
+        title = (getattr(node, "title", "") or "").strip() or f"feed:{fid}"
+        rows.append({"feed_id": fid, "title": title, "on": int(fid) in on})
+    rows.sort(key=lambda r: r["title"].lower())
+    return {"rows": rows, "on_n": sum(1 for r in rows if r["on"]), "error": ""}
+
+
 def _ctx(request):
     """渲染上下文。active = 默认展开哪个分组（支持 ?g=<key> 深链）。"""
     want = (request.GET.get("g") or "").strip()
-    keys = [g.key for g in sk.GROUPS] + ["globals"]
+    keys = [g.key for g in sk.GROUPS] + ["ai", "globals"]
     active = want if want in keys else keys[0]
     # 通知组的「未安装提示」：按后端区分，如实告知，不替用户装。
     # ★ 直接复用 core.notify 的 _backend()/_ready()，别再手写一份平台判断 ——
@@ -159,6 +181,7 @@ def _ctx(request):
     return {
         "groups": _rows(),
         "files": _global_file_rows(),
+        "ai": _ai_rows(),
         "active": active,
         "notify": notify_ctx,
     }
@@ -238,3 +261,27 @@ def save_file(request):
 
     log.info("全局层文件已保存：%s（%d 字，备份=%s）", p.name, len(text), backup or "无")
     return JsonResponse({"ok": True, "err": "", "chars": len(text), "backup": backup})
+
+
+@require_POST
+def ai_toggle(request):
+    """开 / 关某个源的 AI。返回 {ok, feed_id, on}。
+
+    ★ 只写开关，不顺手触发重判：开一个源就把 4000 条历史全重跑一遍是灾难。
+      想立刻看到效果，用列表页该源菜单里的「重判」或等下一轮。
+    """
+    from core import ai_scope
+
+    try:
+        feed_id = int(request.POST.get("feed") or 0)
+    except (TypeError, ValueError):
+        feed_id = 0
+    if not feed_id:
+        return JsonResponse({"ok": False, "err": "缺 feed"})
+    on = (request.POST.get("on") or "").strip().lower() in ("1", "true", "on", "yes")
+    try:
+        state = ai_scope.set_enabled(feed_id, on)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AI 开关写入失败 feed=%s：%s", feed_id, exc)
+        return JsonResponse({"ok": False, "err": f"写入失败：{exc}"})
+    return JsonResponse({"ok": True, "err": "", "feed_id": feed_id, "on": state})

@@ -30,6 +30,9 @@
         所以模板里单独一段，data-g="globals" 与普通分组同一套切换逻辑。
       {% endcomment %}
       <div class="prefs-sep"></div>
+      <button class="prefs-tab{% if active == 'ai' %} active{% endif %}"
+              type="button" data-g="ai"
+              onclick="prefsTab(this)">AI 范围</button>
       <button class="prefs-tab{% if active == 'globals' %} active{% endif %}"
               type="button" data-g="globals"
               onclick="prefsTab(this)">全局层文件</button>
@@ -88,6 +91,42 @@
         </table>
       </section>
       {% endfor %}
+
+      {% comment %}
+      AI 作用域：按源开关。
+      ★ 默认全关不是保守，是定价：模型按 token 计费，而「哪个源值得花这个钱」只有
+        读者自己知道。关掉的源照常解析、照常进列表，评级走该源的默认级别。
+      ★ 这里刻意**不放**「全部打开」按钮：一次全开等于把 31 个源的历史全喂给模型。
+      {% endcomment %}
+      <section class="pref-group" data-g="ai"
+               {% if active != 'ai' %}hidden{% endif %}>
+        <h3>AI 范围</h3>
+        <p class="pref-help">
+          默认<b>全部关闭</b>：只有勾选的源会调模型做 L0–L3 分级，其余源照常抓取、
+          照常显示，评级取该源的默认级别（不花钱）。AI 翻译已<b>全局关闭</b>，与此处无关。
+          当前已启用 <b class="pref-ai-count">{{ ai.on_n }}</b> /
+          <b class="pref-ai-total">{{ ai.rows|length }}</b> 个源。
+        </p>
+        {% if ai.error %}
+        <div class="alert-bar">⚠ 取源列表失败（{{ ai.error }}）—— 先确认 Miniflux 是否可达。</div>
+        {% endif %}
+        <table class="pref-table">
+          <tbody>
+          {% for r in ai.rows %}
+          <tr data-feed="{{ r.feed_id }}">
+            <td class="pref-label">{{ r.title }}</td>
+            <td class="pref-input">
+              <input type="checkbox" class="pref-field" data-feed="{{ r.feed_id }}"
+                     onchange="prefsAiToggle(this)" {% if r.on %}checked{% endif %}>
+            </td>
+            <td class="pref-help"><code>feed:{{ r.feed_id }}</code></td>
+          </tr>
+          {% empty %}
+          <tr><td class="pref-label">（没有可用的源）</td><td></td><td></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </section>
 
       {% comment %}
       全局层文件：整篇 markdown 直接编辑。

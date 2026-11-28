@@ -802,3 +802,23 @@ class FeedSignal(models.Model):
 
     def __str__(self):
         return f"{self.get_action_display()}·{self.entry_id}"
+
+
+class FeedAi(models.Model):
+    """per-feed AI 开关：**只有这里勾上的源才允许调模型**。
+
+    ★ 默认 False（全关）是刻意的：模型调用按 token 计费，而「哪些源值得花这个钱」
+      是读者自己的判断。关掉的源照常解析、照常进列表，只是评级走 default_level
+      零成本路径 —— 不会因为关了就看不到文章。
+    ★ 只存开关，不存模型/预算：预算仍是全局池（/costs），模型仍是 .env。
+    """
+
+    feed_id = models.IntegerField(unique=True)
+    enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["feed_id"]
+
+    def __str__(self):
+        return f"feed:{self.feed_id} ai={'on' if self.enabled else 'off'}"

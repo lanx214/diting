@@ -23,7 +23,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from core import costreport as cr
+from core import ai_scope, costreport as cr
 from core import provider_route
 from core import jsontool, llm, promptbuilder, promptspec, settingkit as sk, treekit
 from core.datasource import get_datasource
@@ -564,6 +564,26 @@ def _run_once(feed_ids=None, dry_run=False, max_calls=None):
         spec = promptspec.build_spec(feed_id, category_id=category_id, feed_title=title)
         default_level = spec["default_level"]
 
+        # ---- 1.5) 该源没开 AI → 零成本路径（不调模型）
+        # ★ 不能直接 continue 跳过：不落评级的话这些条目每轮都会重新出现在
+        #   pending 里，变成「永远待判定」，健康页和徽标都会失真。
+        if not ai_scope.enabled(feed_id):
+            if dry_run:
+                stats["defaulted"] += len(entries)
+                continue
+            for e in entries:
+                EntryRating.objects.update_or_create(
+                    entry_id=e.id,
+                    defaults={"feed_id": feed_id, "category_id": category_id,
+                              "level": default_level, "reason": "default",
+                              "votes": [], "model": ""},
+                )
+                stats["rated"] += 1
+                stats["defaulted"] += 1
+            if default_level == 0:
+                stats["l0_marked"] += _apply([e.id for e in entries], 0, "default", ds)
+            continue
+
         # ---- 2) 四段全空 → 零成本路径
         if not spec["has_any"]:
             if dry_run:
@@ -766,7 +786,18 @@ def _rate_single(entry_id, force=False):
     if force:
         EntryRating.objects.filter(entry_id=entry_id).delete()
 
-    # ---- 零成本路径：该源没有判据，结果就是 default_level
+    # ---- 零成本路径 0：该源没开 AI（不调模型，结果就是 default_level）
+    if not ai_scope.enabled(feed_id):
+        EntryRating.objects.update_or_create(
+            entry_id=entry_id,
+            defaults={"feed_id": feed_id, "category_id": category_id,
+                      "level": default_level, "reason": "default",
+                      "default_level": default_level, "votes": [], "model": ""})
+        _apply([entry_id], default_level, "default", ds)
+        return {"ok": True, "level": default_level, "state": "default",
+                "detail": f"该源未启用 AI → 默认 L{default_level}（在设置页勾选才调模型）"}
+
+    # ---- 零成本路径 1：该源没有判据，结果就是 default_level
     if not spec["has_any"]:
         EntryRating.objects.update_or_create(
             entry_id=entry_id,

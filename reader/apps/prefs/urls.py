@@ -8,4 +8,6 @@ urlpatterns = [
     path("prefs/reset", views.reset, name="prefs_reset"),
     # 全局层文件（画像 / 本体）：整篇 markdown，不是键值，单独端点
     path("prefs/file", views.save_file, name="prefs_file"),
+    # AI 作用域：按源开关（模型调用是有成本的，默认全关）
+    path("prefs/ai", views.ai_toggle, name="prefs_ai"),
 ]

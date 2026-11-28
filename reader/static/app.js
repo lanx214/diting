@@ -1111,6 +1111,40 @@
     });
   };
 
+  /* ---------------- AI 作用域（按源开关） ----------------
+     ★ 默认全关：勾上才调模型。所以这里只是「写一行 FeedAi」，不触发重判 ——
+       开一个源就把 4000 条历史全跑一遍是灾难；要立刻看效果用该源菜单里的重判。
+     ★ 成功后把本组计数刷新成「已启用 N / 总数」，方便一眼看出开了多少。 */
+  window.prefsAiToggle = function (input) {
+    var tr = input.closest("tr");
+    var feed = (input.dataset && input.dataset.feed) || (tr && tr.dataset.feed);
+    if (!feed) return;
+    var on = input.checked;
+    input.disabled = true;
+    postForm("/prefs/ai", { feed: feed, on: on ? "1" : "0" }).then(function (res) {
+      input.disabled = false;
+      if (!res.ok) {
+        input.checked = !on;   // 写失败 → 视觉回滚，别让它显示成已保存
+        window.toast(res.err || "保存失败", 2500);
+        return;
+      }
+      input.checked = !!res.on;
+      prefsAiCount();
+      window.toast(res.on ? "这个源会调模型了" : "这个源改回零成本", 1800);
+    });
+  };
+
+  function prefsAiCount() {
+    var sec = document.querySelector('.pref-group[data-g="ai"]');
+    if (!sec) return;
+    var all = sec.querySelectorAll('input[data-feed]').length;
+    var on = sec.querySelectorAll('input[data-feed]:checked').length;
+    var tag = sec.querySelector(".pref-ai-count");
+    if (tag) tag.textContent = String(on);
+    var total = sec.querySelector(".pref-ai-total");
+    if (total) total.textContent = String(all);
+  }
+
   /* ---------------- 全局层文件（画像 / 本体） ----------------
      ★ 与键值项的区别：整篇 markdown、几百到几千字，所以是**显式按钮**保存，
        不用 onchange（键值项那种"失焦即存"在长文上等于误触即写盘）。
