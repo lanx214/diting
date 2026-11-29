@@ -155,10 +155,35 @@ def _ai_rows():
     return {"rows": rows, "on_n": sum(1 for r in rows if r["on"]), "error": ""}
 
 
+def _proposals_ctx():
+    """「提案」分组：待定提案（带行级 diff）+ 生成闸门状态 + 最近历史。
+
+    ★ diff 在视图里算好（core.proposals.line_diff），模板只负责上色 ——
+      模板里塞 difflib 既难读又没法单测。
+    """
+    from core import proposals
+
+    rd = proposals.readiness()
+    items = []
+    for obj in proposals.pending(5):
+        items.append({
+            "obj": obj,
+            "diff": proposals.line_diff(obj.old_text, obj.new_text),
+            "added": sum(1 for t, _ in proposals.line_diff(obj.old_text, obj.new_text) if t == "add"),
+            "removed": sum(1 for t, _ in proposals.line_diff(obj.old_text, obj.new_text) if t == "del"),
+        })
+    return {
+        "ready": rd,
+        "items": items,
+        "history": proposals.history(8),
+        "chars_old": len(proposals.promptspec.profile_text()),
+    }
+
+
 def _ctx(request):
     """渲染上下文。active = 默认展开哪个分组（支持 ?g=<key> 深链）。"""
     want = (request.GET.get("g") or "").strip()
-    keys = [g.key for g in sk.GROUPS] + ["ai", "globals"]
+    keys = [g.key for g in sk.GROUPS] + ["ai", "proposals", "globals"]
     active = want if want in keys else keys[0]
     # 通知组的「未安装提示」：按后端区分，如实告知，不替用户装。
     # ★ 直接复用 core.notify 的 _backend()/_ready()，别再手写一份平台判断 ——
@@ -182,6 +207,7 @@ def _ctx(request):
         "groups": _rows(),
         "files": _global_file_rows(),
         "ai": _ai_rows(),
+        "proposals": _proposals_ctx(),
         "active": active,
         "notify": notify_ctx,
     }
@@ -285,3 +311,31 @@ def ai_toggle(request):
         log.warning("AI 开关写入失败 feed=%s：%s", feed_id, exc)
         return JsonResponse({"ok": False, "err": f"写入失败：{exc}"})
     return JsonResponse({"ok": True, "err": "", "feed_id": feed_id, "on": state})
+
+
+@require_POST
+def proposals_generate(request):
+    """立即生成一版画像提案（人工点按钮，force=True 越过 14 天/30 条闸门）。"""
+    from core import proposals
+
+    try:
+        res = proposals.generate(force=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("生成画像提案失败：%s", exc)
+        return JsonResponse({"ok": False, "err": f"生成失败：{exc}"})
+    if not res.get("ok"):
+        return JsonResponse({"ok": False, "err": res.get("error") or "生成失败"})
+    return JsonResponse({"ok": True, "err": "", "id": res["id"]})
+
+
+@require_POST
+def proposal_act(request, pk, act):
+    """采纳 / 忽略一条提案。采纳会先备份旧画像再写入。"""
+    from core import proposals
+
+    if act not in ("accept", "reject"):
+        return JsonResponse({"ok": False, "err": "未知动作"})
+    res = proposals.accept(pk) if act == "accept" else proposals.reject(pk)
+    if not res.get("ok"):
+        return JsonResponse({"ok": False, "err": res.get("error") or "操作失败"})
+    return JsonResponse({"ok": True, "err": "", "detail": "已采纳" if act == "accept" else "已忽略"})

@@ -40,7 +40,7 @@ KIND_ORDER = ["triage", "prompt_build", "summary_entry", "summary_feed",
               "summary_category", "summary_global", "summary_weekly",
               "translate_title",
               "wiki_chat", "wiki_extract", "wiki_compile", "wiki_lint",
-              "wiki_summary"]
+              "wiki_summary", "profile_proposal"]
 PUBLIC_LABEL = "公共"
 
 # ------------------------------------------------------------------ 时间范围
@@ -196,7 +196,7 @@ POOL_WEEKLY = "weekly"
 POOL_WIKI = "wiki"
 
 POOL_KINDS = {
-    POOL_TRIAGE: ("triage", "prompt_build"),
+    POOL_TRIAGE: ("triage", "prompt_build", "profile_proposal"),
     POOL_SUMMARY: ("summary_entry", "summary_feed", "summary_category",
                    "summary_global"),
     # ★ 标题翻译独立成一池：回填可能一次花掉几十条的钱，

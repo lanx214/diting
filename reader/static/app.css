@@ -1378,6 +1378,7 @@ a.tag-more:hover { color: var(--text); }
 .k-wiki_compile { background: #4338ca; }
 .k-wiki_lint { background: #db2777; }
 .k-wiki_summary { background: #0891b2; }
+.k-profile_proposal { background: #b45309; }
 
 /* ================= 周期总结（M7） ================= */
 .inline-form { display: inline-block; margin: 0; }

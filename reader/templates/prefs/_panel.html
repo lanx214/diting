@@ -129,6 +129,80 @@
       </section>
 
       {% comment %}
+      画像提案：机器只提议，人点采纳才写文件。
+      ★ 放这里而不是「全局层文件」里，是因为提案要带 diff 和证据，不是编辑框；
+        采纳后仍回到「全局层文件」里做最后的细调。
+      ★ 生成按钮**允许越过闸门**（force）：14 天/30 条是自动提醒的节奏，
+        不拦「我今天就想看看」。
+      {% endcomment %}
+      <section class="pref-group" data-g="proposals"
+               {% if active != 'proposals' %}hidden{% endif %}>
+        <h3>画像提案</h3>
+        <p class="pref-help">
+          基于最近的行为信号（好奇 / 星标 / 已读 / 调级），机器给出<b>一版改写后的画像</b>，
+          你在这里看 diff 决定采纳与否。<b>不采纳就不会改文件</b>；采纳前会自动把旧版存进
+          <code>Meta/.history/</code>。当前画像 {{ proposals.chars_old }} 字。
+        </p>
+        <p class="pref-help">
+          {% if proposals.ready.ready %}
+          已满足自动提案条件（距上次 ≥14 天、新增有效信号 ≥30 条）。
+          {% else %}
+          自动提案还差：{{ proposals.ready.reason }}。
+          {% endif %}
+          <button type="button" class="btn btn-primary" onclick="prefsProposalGenerate(this)">
+            立即生成一版
+          </button>
+          <span class="pref-help">（会调用一次模型，约 ¥0.01–0.03）</span>
+        </p>
+
+        {% for it in proposals.items %}
+        <div class="pref-proposal" data-id="{{ it.obj.id }}">
+          <div class="pref-proposal-head">
+            <b>提案 #{{ it.obj.id }}</b>
+            <span class="pref-help">
+              +{{ it.added }} / −{{ it.removed }} 行 ·
+              {{ it.obj.created_at|date:"m-d H:i" }} ·
+              {{ it.obj.model|default:"—" }}
+              {% if it.obj.cost_cny %}· ¥{{ it.obj.cost_cny|floatformat:4 }}{% endif %}
+            </span>
+          </div>
+          {% if it.obj.rationale %}
+          <p class="pref-help"><b>为什么改：</b>{{ it.obj.rationale }}</p>
+          {% endif %}
+          <div class="pref-diff">
+            {% for tag, line in it.diff %}
+            <div class="pref-diff-line {{ tag }}">{{ line|default:" " }}</div>
+            {% endfor %}
+          </div>
+          <div class="pref-proposal-actions">
+            <button type="button" class="btn btn-primary"
+                    onclick="prefsProposalAct({{ it.obj.id }}, 'accept', this)">采纳</button>
+            <button type="button" class="btn"
+                    onclick="prefsProposalAct({{ it.obj.id }}, 'reject', this)">忽略</button>
+          </div>
+        </div>
+        {% empty %}
+        <p class="pref-help">还没有待定的提案。攒够信号后这里会自动出现，或点上面的按钮立即生成。</p>
+        {% endfor %}
+
+        {% if proposals.history %}
+        <h4 class="pref-sub">最近处理过的</h4>
+        <table class="pref-table">
+          <tbody>
+          {% for h in proposals.history %}
+          <tr>
+            <td class="pref-label">#{{ h.id }}</td>
+            <td>{{ h.get_status_display }}</td>
+            <td class="pref-help">{{ h.decided_at|date:"m-d H:i" }}</td>
+            <td class="pref-help">{{ h.rationale|truncatechars:60 }}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </section>
+
+      {% comment %}
       全局层文件：整篇 markdown 直接编辑。
       ★ 保存是**显式按钮**而不是 blur 自动保存：这是几百到几千字的正文，误触失焦
         就写盘的代价太大；也不同于键值项（那种才需要 onchange 即存）。

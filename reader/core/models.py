@@ -204,6 +204,7 @@ class LlmUsage(models.Model):
         ("wiki_compile", "知识库·编译"),
         ("wiki_lint", "知识库·审计"),
         ("wiki_summary", "知识库·总结"),
+        ("profile_proposal", "画像提案"),
     )
 
     ts = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -823,3 +824,38 @@ class FeedAi(models.Model):
 
     def __str__(self):
         return f"feed:{self.feed_id} ai={'on' if self.enabled else 'off'}"
+
+
+PROPOSAL_STATUS = (("draft", "待定"), ("accepted", "已采纳"), ("rejected", "已忽略"))
+
+
+class ProfileProposal(models.Model):
+    """画像改写提案：机器只**提议**，落盘必须人点采纳。
+
+    ★ 为什么不自动改写（2026-10-15 事故的教训，见 scripts/verify_prompt_layering.py
+      头部）：画像只描述读者，判据是分类配置的事；两者混装会让分级整体失效。
+      机器分不清这条线，但人看 diff 一眼就能看出「这句在写判据」。
+    ★ 存 old_text 快照而不是指针：采纳时要能 diff 出「基于哪一版提的」，
+      并且用户手改过文件后，旧提案也不会被误认为仍然适用。
+    """
+
+    kind = models.CharField(max_length=16, default="profile")
+    target_key = models.CharField(max_length=64, default="interest-profile")
+    old_text = models.TextField(blank=True, default="")
+    new_text = models.TextField(blank=True, default="")
+    rationale = models.TextField(blank=True, default="")
+    #: 触发这次提案的信号摘要（JSON 字符串）：采纳后仍可回看「凭什么改的」
+    evidence = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=12, choices=PROPOSAL_STATUS,
+                              default="draft", db_index=True)
+    model = models.CharField(max_length=64, blank=True, default="")
+    cost_cny = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["status", "created_at"])]
+
+    def __str__(self):
+        return f"提案#{self.pk} {self.get_status_display()} {self.target_key}"

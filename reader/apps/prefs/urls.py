@@ -10,4 +10,7 @@ urlpatterns = [
     path("prefs/file", views.save_file, name="prefs_file"),
     # AI 作用域：按源开关（模型调用是有成本的，默认全关）
     path("prefs/ai", views.ai_toggle, name="prefs_ai"),
+    # 画像提案：机器提议、人工采纳（采纳前自动备份旧画像）
+    path("prefs/proposals/generate", views.proposals_generate, name="prefs_proposals_generate"),
+    path("prefs/proposals/<int:pk>/<str:act>", views.proposal_act, name="prefs_proposal_act"),
 ]

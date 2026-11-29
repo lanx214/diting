@@ -1134,6 +1134,48 @@
     });
   };
 
+  /* ---- 画像提案（2026-11-29） ------------------------------------------
+   * 生成与采纳都要几秒到几十秒，所以按钮进 loading、防重复点击；
+   * 采纳成功必须 reload —— 面板上的 diff / 历史 / 字数全变了，局部替换得不偿失。
+   */
+  window.prefsProposalGenerate = function (btn) {
+    if (btn.disabled) return;
+    var old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "生成中…";
+    postForm("/prefs/proposals/generate", {}).then(function (res) {
+      btn.disabled = false;
+      btn.textContent = old;
+      if (!res.ok) {
+        window.toast(res.err || "生成失败", 4000);
+        return;
+      }
+      window.toast("已生成一版提案，看 diff 决定要不要采纳", 2500);
+      setTimeout(function () { location.reload(); }, 600);
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = old;
+      window.toast("生成失败（请求超时？）", 4000);
+    });
+  };
+
+  window.prefsProposalAct = function (id, act, btn) {
+    if (btn.disabled) return;
+    if (act === "accept" && !window.confirm("采纳后会把旧画像备份到 Meta/.history/，然后改写 interest-profile.md。继续？")) {
+      return;
+    }
+    btn.disabled = true;
+    postForm("/prefs/proposals/" + id + "/" + act, {}).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) {
+        window.toast(res.err || "操作失败", 3500);
+        return;
+      }
+      window.toast(res.detail || "已处理", 1800);
+      setTimeout(function () { location.reload(); }, 500);
+    });
+  };
+
   /* ---- 批量调级（2026-11-28） ------------------------------------------
    * 勾选框在 _row.html 里（.row-sel），选中的 id 收在 DOM 上，不额外存状态：
    * 列表被 htmx 换掉后勾选自然清空，这比维护一个 Set 更不容易和 DOM 打架。
