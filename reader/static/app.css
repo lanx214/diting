@@ -363,6 +363,10 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 #entry-list { flex: 1 1 auto; overflow: auto; padding: 6px 0 40px; }
 
 .entry-row { border-bottom: 1px solid var(--line); }
+/* Shift+点击多选（2026-11-30）：选中行淡蓝底 + 左侧色条，
+   与「已展开」区分 —— 前者是"待批量操作"，后者是"内容已打开"。 */
+.entry-row.is-selected { background: #eef4fb; box-shadow: inset 3px 0 0 var(--accent); }
+.entry-row.is-selected:hover { background: #e7f0fa; }
 .entry-row.is-unread .col-title { font-weight: 600; }
 /* 深链单独取出来的行（不在最近 N 条窗口里，见 app.js openFromUrl）。
    只做一个左侧细线与弱标记：它插在列表顶部，长得太像"最新一条"会让人误读顺序；
@@ -2221,10 +2225,7 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
 }
 .cur-dialog .cur-question { min-height: 96px; }
 
-/* ---- 批量调级（2026-11-28） --------------------------------------------- */
-.row-sel{flex:0 0 auto;align-self:center;margin:0 1px 0 0;width:13px;height:13px;
-  accent-color:var(--accent);cursor:pointer;opacity:.45}
-.entry-line:hover .row-sel,.row-sel:checked{opacity:1}
+/* ---- 批量调级（2026-11-28，勾选框于 2026-11-30 改为 Shift+点击行） ------- */
 .sel-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
   display:none;align-items:center;gap:6px;padding:8px 12px;
   background:#fffdf7;border:1px solid var(--line);border-radius:10px;
@@ -2326,7 +2327,6 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
     grid-template-areas: "star head acts"; align-items: start;
     gap: 6px; padding: 9px 12px;
   }
-  .entry-line > .row-sel { display: none; }        /* 批量调级是桌面操作 */
   .entry-line > .star-btn {
     grid-area: star; width: 28px; height: 28px; font-size: 17px; align-self: start;
   }

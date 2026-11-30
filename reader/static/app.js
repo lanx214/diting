@@ -1134,21 +1134,33 @@
     });
   };
 
-  /* ---- Shift+点击标题：直接开原文（2026-11-30） ------------------------
-   * 用户习惯：扫一遍标题，遇到想看的 shift+点击直接开期刊页，不再走"展开→点标题"两步。
-   * 拦截方式：document 的捕获阶段先于 htmx 在元素上的监听，stopPropagation 后
-   * htmx 的 hx-post 就不会发出去；普通点击仍走原来的就地展开。
+  /* ---- 修饰键点击（2026-11-30，用户 m02717 调整） ----------------------
+   * Ctrl+点击（mac 上 ⌘）→ 新标签页打开原文；
+   * Shift+点击            → 把这一行加入/移出批量调级的选择（取代原来的行首勾选框）。
+   * 两者都在 document 的捕获阶段处理：htmx 的 hx-post 触发器挂在 .entry-head 上，
+   * 捕获阶段先跑，stopPropagation 之后请求就不会发出。
+   * 注意 window.open 不带第三个参数才是「新标签页」；带 features 会被当成弹窗。
    */
   document.addEventListener("click", function (e) {
-    if (!e.shiftKey || e.button !== 0) return;
-    const head = e.target.closest(".entry-head");
-    if (!head || e.target.closest("a, button")) return;
-    const row = head.closest(".entry-row");
-    const url = row && row.dataset.url;
-    if (!url) { window.toast("这条没有原文链接", 1600); return; }
-    e.preventDefault();
-    e.stopPropagation();
-    window.open(url, "_blank", "noopener");
+    if (e.button !== 0) return;
+    var head = e.target.closest(".entry-head");
+    var row = e.target.closest(".entry-row");
+    if (!row || e.target.closest("a, button, input, select, textarea")) return;
+
+    if ((e.ctrlKey || e.metaKey) && head) {
+      var url = row.dataset.url;
+      if (!url) { window.toast("这条没有原文链接", 1600); return; }
+      e.preventDefault();
+      e.stopPropagation();
+      window.open(url, "_blank");
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelected(row, row.dataset.selected !== "1");
+      updateSelBar();
+    }
   }, true);
 
   /* ---- 窄屏分类抽屉（2026-11-30） --------------------------------------
@@ -1218,16 +1230,25 @@
   };
 
   /* ---- 批量调级（2026-11-28） ------------------------------------------
-   * 勾选框在 _row.html 里（.row-sel），选中的 id 收在 DOM 上，不额外存状态：
+   * 选中态挂在每行的 [data-selected] 上（2026-11-30 起由 Shift+点击切换），
+   * 不额外存全局状态：
    * 列表被 htmx 换掉后勾选自然清空，这比维护一个 Set 更不容易和 DOM 打架。
    * 调级走 POST /triage/level（entry_ids 逗号串），与点徽标选级别是同一个端点。
    */
   var SEL_BAR = null;
-  function selIds() {
-    return Array.prototype.map.call(
-      document.querySelectorAll(".row-sel:checked"),
-      function (el) { return el.getAttribute("data-entry"); }
+  function selectedRows() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('.entry-row[data-selected="1"]')
     );
+  }
+  function selIds() {
+    return selectedRows().map(function (row) {
+      return row.id.replace(/^row-/, "");
+    });
+  }
+  function setSelected(row, on) {
+    row.dataset.selected = on ? "1" : "0";
+    row.classList.toggle("is-selected", !!on);
   }
   function ensureSelBar() {
     if (SEL_BAR) return SEL_BAR;
@@ -1251,10 +1272,6 @@
       bar.querySelector(".sel-n").textContent = "已选 " + ids.length + " 条";
     }
   }
-  document.addEventListener("change", function (ev) {
-    var t = ev.target;
-    if (t && t.classList && t.classList.contains("row-sel")) updateSelBar();
-  });
   document.addEventListener("click", function (ev) {
     var t = ev.target.closest ? ev.target : null;
     if (!t) return;
@@ -1279,8 +1296,7 @@
       return;
     }
     if (t.closest(".sel-clear")) {
-      Array.prototype.forEach.call(document.querySelectorAll(".row-sel:checked"),
-        function (el) { el.checked = false; });
+      selectedRows().forEach(function (row) { setSelected(row, false); });
       updateSelBar();
     }
   });

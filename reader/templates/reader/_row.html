@@ -13,15 +13,8 @@
      data-url="{{ row.entry.url }}"
      {% if pinned %}data-pinned="1"{% endif %}>
   <div class="entry-line">
-    {% comment %}
-    ★ 勾选框（2026-11-28）：选中多行后可批量调级别。放在星标左侧最窄处，
-      不参与 .entry-head 的弹性布局，避免把标题挤窄。
-    {% endcomment %}
-    <input type="checkbox" class="row-sel" data-entry="{{ row.entry.id }}"
-           aria-label="选中这一条用于批量调级" title="选中后可批量调等级" />
     {% include "reader/_star.html" with entry_id=row.entry.id starred=row.entry.starred %}
     <div class="entry-head" hx-post="/hx/entry/{{ row.entry.id }}?{{ qs }}"
-         title="点击展开 · Shift+点击直接打开原文"
          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
          hx-target="#detail-{{ row.entry.id }}" hx-swap="innerHTML">
       {% if pinned %}{% comment %}
