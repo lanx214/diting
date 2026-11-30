@@ -9,6 +9,8 @@
      data-translated="{% if row.translation %}1{% else %}0{% endif %}"
      data-feed-translate="{% if row.feed_translate %}1{% else %}0{% endif %}"
      data-cfg="{% if row.has_cfg %}1{% else %}0{% endif %}"
+     {# Shift+点击标题直接开原文（app.js 在捕获阶段拦截，见 shiftOpenOriginal） #}
+     data-url="{{ row.entry.url }}"
      {% if pinned %}data-pinned="1"{% endif %}>
   <div class="entry-line">
     {% comment %}
@@ -19,6 +21,7 @@
            aria-label="选中这一条用于批量调级" title="选中后可批量调等级" />
     {% include "reader/_star.html" with entry_id=row.entry.id starred=row.entry.starred %}
     <div class="entry-head" hx-post="/hx/entry/{{ row.entry.id }}?{{ qs }}"
+         title="点击展开 · Shift+点击直接打开原文"
          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
          hx-target="#detail-{{ row.entry.id }}" hx-swap="innerHTML">
       {% if pinned %}{% comment %}

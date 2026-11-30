@@ -1134,6 +1134,23 @@
     });
   };
 
+  /* ---- Shift+点击标题：直接开原文（2026-11-30） ------------------------
+   * 用户习惯：扫一遍标题，遇到想看的 shift+点击直接开期刊页，不再走"展开→点标题"两步。
+   * 拦截方式：document 的捕获阶段先于 htmx 在元素上的监听，stopPropagation 后
+   * htmx 的 hx-post 就不会发出去；普通点击仍走原来的就地展开。
+   */
+  document.addEventListener("click", function (e) {
+    if (!e.shiftKey || e.button !== 0) return;
+    const head = e.target.closest(".entry-head");
+    if (!head || e.target.closest("a, button")) return;
+    const row = head.closest(".entry-row");
+    const url = row && row.dataset.url;
+    if (!url) { window.toast("这条没有原文链接", 1600); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    window.open(url, "_blank", "noopener");
+  }, true);
+
   /* ---- 窄屏分类抽屉（2026-11-30） --------------------------------------
    * 手机上面包屑式的左侧树太占宽度（290px ≈ 屏宽的 74%），收进抽屉：
    * 点工具栏 ☰ 打开，点遮罩、点树里的链接、按 Esc 都关闭。
