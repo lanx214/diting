@@ -2233,3 +2233,117 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
 .sel-bar .sel-n{color:var(--muted);margin-right:4px;white-space:nowrap}
 .sel-bar .sel-lv{font-size:12px;padding:3px 9px}
 .sel-bar .sel-clear{font-size:12px;padding:3px 8px;color:var(--muted)}
+/* ☰ 抽屉开关：桌面宽度下没有抽屉，按钮必须隐藏。
+   （写在这里而不是媒体查询里，是为了让媒体查询里的 display:inline-flex 能覆盖它 ——
+   同权重的话后写的赢。） */
+.tree-toggle { display: none; }
+
+/* ================= 手机窄屏（≤640px） =================
+ * 2026-11-30 用户反馈「手机上标题看不到、源收不起来、也左右拉不动」。
+ * 根因是桌面布局的最小宽度合计约 350px（66 侧栏 + 150 源名 + 时间 + 四个 20px 按钮），
+ * 在 390px 屏上把标题挤成 6px 宽的竖条。
+ *
+ * 只改阅读列表这一屏（用户 m02517 指定的范围），三条规则：
+ *   1) 左栏 → 底部导航条；分类树 → 抽屉（工具栏 ☰ 打开）
+ *   2) 条目行 → 三列 grid（星标 | 内容 | 动作），标题单独占一行最多两行
+ *   3) 工具栏 → grid，控件最多三行
+ */
+@media (max-width: 640px) {
+  /* 底部导航条钉在屏幕底部：最稳的做法是让它 fixed，页面照常用窗口滚动。
+     我最初试过「.app 定高 + .content 内部滚动」，结果列表被裁在可视区里
+     （实测 .content 的 scrollHeight 只有 790），手机上根本翻不到第二屏。 */
+  .app { flex-direction: column; height: 100dvh; }
+  /* 关键：列向 flex 里 .content 的 min-height 默认是 auto，它会撑到内容高度
+     （实测 #entry-list 长到 15206px），于是整页被 .app 的 overflow:hidden 裁掉、
+     再也滚不动。min-height:0 才能让它被 .app 的高度约束住。 */
+  .content { flex: 1 1 auto; min-height: 0; overflow: hidden; padding-bottom: 64px; }
+
+  /* ---- 1) 左栏变底部导航条 ---- */
+  .rail {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    flex-direction: row; justify-content: space-around; align-items: center; gap: 0;
+    padding: 5px 2px calc(4px + env(safe-area-inset-bottom));
+    border-right: 0; border-top: 1px solid var(--line); overflow-x: auto;
+    background: var(--panel, #fff);
+  }
+  .rail .brand, .rail-gap { display: none; }
+  .rail-item { flex: 1 0 auto; padding: 5px 6px 4px; font-size: 10px; gap: 2px; }
+  .rail-item > svg { width: 19px; height: 19px; }
+
+  /* ---- 分类树变抽屉 ---- */
+  .sidebar {
+    position: fixed; inset: 0 auto 0 0; width: 84vw; max-width: 320px;
+    z-index: 60; transform: translateX(-102%); transition: transform .18s ease;
+    border-right: 1px solid var(--line); box-shadow: 0 0 22px rgba(0, 0, 0, .16);
+    padding-bottom: 28px;
+  }
+  body.tree-open .sidebar { transform: none; }
+  .tree-scrim {
+    position: fixed; inset: 0; z-index: 55; background: rgba(0, 0, 0, .3);
+    opacity: 0; pointer-events: none; transition: opacity .18s ease;
+  }
+  body.tree-open .tree-scrim { opacity: 1; pointer-events: auto; }
+  .tree-toggle {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; margin-right: 8px; padding: 0; flex: 0 0 auto;
+    border: 1px solid var(--line); border-radius: 7px; background: var(--panel);
+    color: var(--text); font-size: 15px; line-height: 1;
+  }
+
+  /* ---- 3) 工具栏：标题 / 筛选 / 搜索 三行 ----
+   * .tb-right 用 display:contents 让 .filters 直接参与 .toolbar 的 grid，
+   * 否则它作为 flex 子项永远只能整块换行。 */
+  .toolbar {
+    display: grid; grid-template-columns: 1fr; gap: 6px; padding: 7px 10px;
+    align-items: center;
+  }
+  .tb-left { max-width: none; display: flex; align-items: center; min-width: 0; }
+  .tb-title { flex: 1 1 auto; min-width: 0; font-size: 14px; }
+  .tb-right { display: contents; }
+  .tb-right > .dropdown { display: none; }   /* 批量「全部标记为已读」留给桌面 */
+  .toolbar { position: relative; }
+  .tb-left { padding-right: 42px; }        /* 给绝对定位的刷新按钮让位 */
+  .filters {
+    display: grid; grid-template-columns: auto auto;
+    grid-template-areas: "seg lv" "q q";
+    align-items: center; gap: 6px; width: 100%;
+  }
+  .filters .seg { grid-area: seg; }
+  .filters > .dropdown { grid-area: lv; }
+  .filters input[type="search"] { grid-area: q; width: 100%; min-width: 0; }
+  /* 刷新按钮是 .filters 的兄弟节点，display:contents 后成了 .toolbar 的 grid 项；
+     让它绝对定位到标题行右端，比单独占一行省 34px 高度 */
+  .toolbar .tb-right > .icon-btn {
+    position: absolute; top: 7px; right: 10px; z-index: 2;
+  }
+
+  /* ---- 2) 条目行 ----
+   * 三列 grid 的中间列必须 minmax(0,1fr)：默认的 min-width:auto 会让长标题
+   * 的 min-content 把第三列（动作）挤出屏幕。 */
+  .entry-row { overflow: hidden; }
+  .entry-line {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "star head acts"; align-items: start;
+    gap: 6px; padding: 9px 12px;
+  }
+  .entry-line > .row-sel { display: none; }        /* 批量调级是桌面操作 */
+  .entry-line > .star-btn {
+    grid-area: star; width: 28px; height: 28px; font-size: 17px; align-self: start;
+  }
+  .entry-head {
+    grid-area: head; display: flex; flex-wrap: wrap; align-items: baseline;
+    gap: 2px 8px; min-width: 0; overflow: hidden;
+  }
+  .col-title {
+    flex: 1 1 100%; order: -1; white-space: normal; min-width: 0;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden; line-height: 1.45;
+  }
+  .col-feed { flex: 0 1 auto; max-width: 60%; font-size: 11px; }
+  .col-time { font-size: 11px; }
+  .col-acts { grid-area: acts; align-self: center; }
+  .col-acts .act-btn { width: 32px; height: 32px; font-size: 16px; }
+
+  /* 宽表格（清单页/设置页）先保证不撑破版面 */
+  .grid { display: block; overflow-x: auto; }
+}

@@ -103,7 +103,9 @@
       </button>
     </nav>
 
-    {% if show_tree %}<aside class="sidebar">{% include "reader/_tree.html" %}</aside>{% endif %}
+    {% if show_tree %}<aside class="sidebar">{% include "reader/_tree.html" %}</aside>
+    {# 窄屏抽屉的遮罩：点它关闭抽屉。桌面宽度下被 CSS 隐藏 #}
+    <div class="tree-scrim" aria-hidden="true"></div>{% endif %}
     <main class="content">{% block content %}{% endblock %}</main>
   </div>
   <div id="modal-root"></div>

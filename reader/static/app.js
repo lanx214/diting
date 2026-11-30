@@ -1134,6 +1134,30 @@
     });
   };
 
+  /* ---- 窄屏分类抽屉（2026-11-30） --------------------------------------
+   * 手机上面包屑式的左侧树太占宽度（290px ≈ 屏宽的 74%），收进抽屉：
+   * 点工具栏 ☰ 打开，点遮罩、点树里的链接、按 Esc 都关闭。
+   * 桌面宽度下 .tree-toggle 是 display:none，这里的选择器即使命中也没有可见入口。
+   */
+  function treeOpen(on) {
+    document.body.classList.toggle("tree-open", !!on);
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest(".tree-toggle")) {
+      treeOpen(!document.body.classList.contains("tree-open"));
+      return;
+    }
+    if (!document.body.classList.contains("tree-open")) return;
+    // 点遮罩 / 点树里的链接（跳转后抽屉不该继续挡着）/ 点内容区都关闭
+    if (e.target.closest(".tree-scrim") || e.target.closest(".sidebar a") ||
+        !e.target.closest(".sidebar")) {
+      treeOpen(false);
+    }
+  }, true);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && document.body.classList.contains("tree-open")) treeOpen(false);
+  });
+
   /* ---- 画像提案（2026-11-29） ------------------------------------------
    * 生成与采纳都要几秒到几十秒，所以按钮进 loading、防重复点击；
    * 采纳成功必须 reload —— 面板上的 diff / 历史 / 字数全变了，局部替换得不偿失。
