@@ -367,6 +367,12 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
    与「已展开」区分 —— 前者是"待批量操作"，后者是"内容已打开"。 */
 .entry-row.is-selected { background: #eef4fb; box-shadow: inset 3px 0 0 var(--accent); }
 .entry-row.is-selected:hover { background: #e7f0fa; }
+
+
+/* 多选模式：进入后整行不再响应文本选区，点哪儿都是"选中/取消"（用户 m02758） */
+body.select-mode .entry-row,
+body.select-mode .entry-row * { user-select: none; -webkit-user-select: none; }
+body.select-mode .entry-row .col-title { cursor: pointer; }
 .entry-row.is-unread .col-title { font-weight: 600; }
 /* 深链单独取出来的行（不在最近 N 条窗口里，见 app.js openFromUrl）。
    只做一个左侧细线与弱标记：它插在列表顶部，长得太像"最新一条"会让人误读顺序；

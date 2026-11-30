@@ -1134,20 +1134,52 @@
     });
   };
 
-  /* ---- 修饰键点击（2026-11-30，用户 m02717 调整） ----------------------
-   * Ctrl+点击（mac 上 ⌘）→ 新标签页打开原文；
-   * Shift+点击            → 把这一行加入/移出批量调级的选择（取代原来的行首勾选框）。
-   * 两者都在 document 的捕获阶段处理：htmx 的 hx-post 触发器挂在 .entry-head 上，
-   * 捕获阶段先跑，stopPropagation 之后请求就不会发出。
-   * 注意 window.open 不带第三个参数才是「新标签页」；带 features 会被当成弹窗。
+  /* ---- 多选模式（2026-11-30，用户 m02717 / m02758） -------------------
+   * 用户观察：Shift+点击 会偶发地把标题文字也选中（浏览器的「shift 扩选」行为，
+   * 发生在 mousedown，click 阶段的 preventDefault 拦不住），而且每次都要按 Shift 很别扭。
+   * 所以改成：
+   *   1) mousedown 阶段对 Shift+点击 preventDefault + 清空选区，彻底掐掉文字选中；
+   *   2) Shift+点击 第一下 = 进入多选模式并选中该行；此后**普通点击**即加入/移出选择，
+   *      Esc 或「清除」退出模式（继续 Ctrl+点击开原文不受影响）。
    */
+  var SELECT_MODE = false;
+
+  function enterSelect() {
+    if (SELECT_MODE) return;
+    SELECT_MODE = true;
+    document.body.classList.add("select-mode");
+    updateSelBar();
+  }
+  function exitSelect() {
+    if (!SELECT_MODE) return;
+    SELECT_MODE = false;
+    document.body.classList.remove("select-mode");
+    updateSelBar();
+  }
+  function clearSelection() {
+    selectedRows().forEach(function (row) { setSelected(row, false); });
+  }
+  function dropTextSelection() {
+    var sel = window.getSelection && window.getSelection();
+    if (sel && sel.removeAllRanges) sel.removeAllRanges();
+  }
+
+  /* Shift+按住鼠标的左键：先阻止浏览器把这次按下当成"扩展文字选区" */
+  document.addEventListener("mousedown", function (e) {
+    if (!e.shiftKey || e.button !== 0) return;
+    if (!e.target.closest(".entry-row") || e.target.closest("a, button")) return;
+    e.preventDefault();
+    dropTextSelection();
+  }, true);
+
   document.addEventListener("click", function (e) {
     if (e.button !== 0) return;
     var head = e.target.closest(".entry-head");
     var row = e.target.closest(".entry-row");
     if (!row || e.target.closest("a, button, input, select, textarea")) return;
 
-    if ((e.ctrlKey || e.metaKey) && head) {
+    /* Ctrl/⌘+点击：新标签页打开原文（两参数才是标签页，带 features 会变弹窗） */
+    if (e.ctrlKey || e.metaKey) {
       var url = row.dataset.url;
       if (!url) { window.toast("这条没有原文链接", 1600); return; }
       e.preventDefault();
@@ -1155,13 +1187,23 @@
       window.open(url, "_blank");
       return;
     }
-    if (e.shiftKey) {
+
+    /* Shift+点击进入多选；已在多选模式里则普通点击就是"加入/移出" */
+    if (e.shiftKey || SELECT_MODE) {
       e.preventDefault();
       e.stopPropagation();
+      dropTextSelection();
+      enterSelect();
       setSelected(row, row.dataset.selected !== "1");
       updateSelBar();
     }
   }, true);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !SELECT_MODE) return;
+    clearSelection();
+    exitSelect();
+  });
 
   /* ---- 窄屏分类抽屉（2026-11-30） --------------------------------------
    * 手机上面包屑式的左侧树太占宽度（290px ≈ 屏宽的 74%），收进抽屉：
@@ -1267,10 +1309,10 @@
   function updateSelBar() {
     var ids = selIds();
     var bar = ensureSelBar();
-    bar.classList.toggle("on", ids.length > 0);
-    if (ids.length) {
-      bar.querySelector(".sel-n").textContent = "已选 " + ids.length + " 条";
-    }
+    bar.classList.toggle("on", SELECT_MODE || ids.length > 0);
+    bar.querySelector(".sel-n").textContent = ids.length
+      ? "已选 " + ids.length + " 条"
+      : "多选：点条目加入";
   }
   document.addEventListener("click", function (ev) {
     var t = ev.target.closest ? ev.target : null;
@@ -1296,8 +1338,8 @@
       return;
     }
     if (t.closest(".sel-clear")) {
-      selectedRows().forEach(function (row) { setSelected(row, false); });
-      updateSelBar();
+      clearSelection();
+      exitSelect();
     }
   });
 
