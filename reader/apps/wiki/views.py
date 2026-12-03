@@ -112,10 +112,20 @@ def _group_pages(pages) -> list:
 
 
 def _ctx(request, flash: str = "", err: str = "",
-         ingest_msg: str = "", ingest_ok: bool = True, ingest_key: str = "") -> dict:
+         ingest_msg: str = "", ingest_ok: bool = True, ingest_key: str = "",
+         *, with_candidates: bool = False) -> dict:
     """整页与片段**共用**的上下文。
 
     ★ 必须共用：两套上下文一定会漂，典型症状是「批完之后上面数字变了、下面列表没变」。
+    ★★ `with_candidates`（2026-11-28）：**只有 `/wiki/candidates` 要候选分组**。
+      默认 False = 不算 —— 因为算它要打外部接口：每组 `source_url()` 落
+      `sourceblock._entry_feed_id()` → Miniflux `GET /v1/entries/{id}`（整篇正文，
+      一条 ~65ms、串行）。真实库 82 组 = 5 秒，而 `index.html` / `_body.html`
+      里**一个字节都没引用** `cand_groups` / `processed_groups`。
+      ⇒ 这是「不渲染就别算」，不是「两套上下文」：键仍在这份 dict 里（给空表），
+        取值口径也仍只有这一处，漂不掉。
+      ★ 判据：谁要往首页/片段模板里加候选分组，就得同时把这个开关打开 ——
+        否则页面会静默空着（`{% for %}` 走 `{% empty %}`，是**看得见**的空态文案）。
     ★ 预览在服务端渲（`mdrender` 先 escape 再套标签）：草稿正文来自模型，也可能来自
       我手写，一律当不可信文本 —— 不引前端 markdown 库，就没有 XSS 面。
     ★ `ingest_*` 三个参数是「提炼之后那句话」：和写动作的 err/flash 分开报，
@@ -165,47 +175,58 @@ def _ctx(request, flash: str = "", err: str = "",
 
     # ★ 先按来源聚合再排，而不是「相邻就归一组」：同一个来源可能在不同时间提炼过
     #   两次，两组候选之间夹着别人的，用「相邻判断」会把一篇的候选拆成两块。
-    cand_groups, by_key = [], {}
-    for c in ingest.list_candidates(status="pending", limit=None):
-        k = (c.source_type, c.source_id)
-        g = by_key.get(k)
-        if g is None:
-            g = by_key[k] = {"source_type": c.source_type, "source_id": c.source_id,
-                             "title": ingest.title_of(c.source_type, c.source_id),
-                             # ★ 键名不叫 items：DTL 里 `g.items` 先命名字典键，
-                             #   但这个名字离 dict.items 太近，改模板的人一伸手就掉坑。
-                             "cands": []}
-            cand_groups.append(g)
-        g["cands"].append(c)
-    # ★ 来源跳转链接单一来源在 core.sourceblock.source_url，这里只取一次挂到组上
-    #   （组内每条候选共用同一来源，不必每行都算一遍 URL）。
-    #   `ai_url` 是带 ?ai=1 的变体：跳过去落地自动弹对话浮窗（「继续对话」）。
-    for g in cand_groups:
-        g["source_url"] = sourceblock.source_url(g["source_type"], g["source_id"])
-        g["ai_url"] = sourceblock.source_url(g["source_type"], g["source_id"], ai=True)
+    # ★★ 整块受 `with_candidates` 管：每组要一次 `title_of` + 两次 `source_url`
+    #   （后者落 Miniflux 单条取数），而只有 candidates.html 读这两组 —— 理由见
+    #   函数 docstring。默认不算，首页与 _body 片段因此不再为不显示的卡片付接口钱。
+    cand_groups = []
+    if with_candidates:
+        by_key = {}
+        for c in ingest.list_candidates(status="pending", limit=None):
+            k = (c.source_type, c.source_id)
+            g = by_key.get(k)
+            if g is None:
+                g = by_key[k] = {"source_type": c.source_type, "source_id": c.source_id,
+                                 "title": ingest.title_of(c.source_type, c.source_id),
+                                 # ★ 键名不叫 items：DTL 里 `g.items` 先命名字典键，
+                                 #   但这个名字离 dict.items 太近，改模板的人一伸手就掉坑。
+                                 "cands": []}
+                cand_groups.append(g)
+            g["cands"].append(c)
+        # ★ 来源跳转链接单一来源在 core.sourceblock.source_url，这里只取一次挂到组上
+        #   （组内每条候选共用同一来源，不必每行都算一遍 URL）。
+        #   `ai_url` 是带 ?ai=1 的变体：跳过去落地自动弹对话浮窗（「继续对话」）。
+        for g in cand_groups:
+            g["source_url"] = sourceblock.source_url(g["source_type"], g["source_id"])
+            g["ai_url"] = sourceblock.source_url(g["source_type"], g["source_id"],
+                                                 ai=True)
 
     # ★ 「还有多少新痕迹」必须数**全量**（2026-11-09）：原来这里是
     #   `ingest.inventory()`（默认 limit=30）再数行数，来源一超过 30 —— 清零重来
     #   后真实库 33 个 —— 面板就少报成「30 处新痕迹」，而且**没有任何提示**说被截了。
     #   第十一步首页拆薄后收件箱表格已下线，这里不再传行、只留一个计数，
     #   `limit` 的职责（画几行）也就没用了。
-    ingest_all = ingest.inventory(limit=None)
+    # ★★ `with_title=False`（2026-11-28）：这里只数 `new/changed` 的条数，标题一个
+    #   字都不显示 —— 而取标题要串行打 N 次 Miniflux 单条接口（整篇正文，一条 65ms，
+    #   真实库 91 个来源 = 6.7 秒）。判据与理由写在 `ingest.inventory` 的 docstring。
+    ingest_all = ingest.inventory(limit=None, with_title=False)
 
     # ★ 已处理的候选（采纳/丢弃）也要能翻出来看、能改判 —— 丢弃不是删除，
     #   是「这次先不沉淀」，人可能过两天想反悔。折叠在待审下面，不抢主流程。
-    processed_groups, pby_key = [], {}
-    for c in ingest.list_candidates(status="accepted", limit=None) + \
-            ingest.list_candidates(status="discarded", limit=None):
-        k = (c.source_type, c.source_id)
-        g = pby_key.get(k)
-        if g is None:
-            g = pby_key[k] = {"source_type": c.source_type, "source_id": c.source_id,
-                              "title": ingest.title_of(c.source_type, c.source_id),
-                              "cands": []}
-            processed_groups.append(g)
-        g["cands"].append(c)
-    for g in processed_groups:
-        g["source_url"] = sourceblock.source_url(g["source_type"], g["source_id"])
+    processed_groups = []
+    if with_candidates:
+        pby_key = {}
+        for c in ingest.list_candidates(status="accepted", limit=None) + \
+                ingest.list_candidates(status="discarded", limit=None):
+            k = (c.source_type, c.source_id)
+            g = pby_key.get(k)
+            if g is None:
+                g = pby_key[k] = {"source_type": c.source_type, "source_id": c.source_id,
+                                  "title": ingest.title_of(c.source_type, c.source_id),
+                                  "cands": []}
+                processed_groups.append(g)
+            g["cands"].append(c)
+        for g in processed_groups:
+            g["source_url"] = sourceblock.source_url(g["source_type"], g["source_id"])
 
     relink = wstore.relink_ask()
 
@@ -268,8 +289,12 @@ def candidates(request):
     ★ 2026-11-09 起**纯查询**：丢弃/改判按钮也去掉了 —— 提炼后马上编译，
       已进草稿/页的候选丢弃必被 set_status 守卫禁用，按钮恒灰 = 没有按钮。
       裁决在审批浮层；历史丢弃项改判回待审在首页回看区。
+    ★★ `with_candidates=True` 是**本页专属**（2026-11-28）：`cand_groups` /
+      `processed_groups` 只有 `candidates.html` 读，而算它们要给每个来源打一次
+      Miniflux 单条取数（标题 + feed_id）。首页与 `_body` 片段因此默认不算 ——
+      详见 `_ctx` 的 docstring。**这一页是唯一要打开这个开关的地方。**
     """
-    ctx = _ctx(request)
+    ctx = _ctx(request, with_candidates=True)
     ctx["page_msg"] = (request.GET.get("msg") or "").strip()
     ctx["page_bad"] = request.GET.get("bad") == "1"
     return render(request, "wiki/candidates.html", ctx)
@@ -286,8 +311,10 @@ def tags(request):
     ★ **不做就地归并**：合并要一次改多页、还得过 `_validate_draft`，那是另一条
       写通路（与审批页单页改标签不同量级）。本页只回答「现在长什么样」，
       写动作仍走唯一的审批通路 —— 少一个写口就少一条能绕过的路。
-    ★ 不复用 `_ctx()`：那边要跑 inventory / 候选分组 / 断链清单，全是为首页待办
-      服务的；总览页只要词表和页标题。`/wiki` 首屏已 5.4 秒，不该再背一份。
+    ★ 不复用 `_ctx()`：那边要跑 inventory / 断链清单，全是为首页待办
+      服务的；总览页只要词表和页标题。`/wiki` 首屏光这两样就 0.3 秒
+      （2026-11-28 实测；它此前还背着 173 次 Miniflux 取数，见 `_ctx` 的
+      `with_candidates`），不该再背一份。
     """
     pages = wstore.pages()
     rows = wstore.tag_counts(pages)
@@ -340,7 +367,7 @@ def page(request):
         # ★ 正文为空 = 结论还没重编成功：明确说出来，不藏进 details、不白屏。
         body = pg["body"] or ""
         legacy = wstore.is_legacy_body(body)
-        cand_ids = wstore._cand_ids(pg["fm"])
+        cand_ids = wstore._cand_refs(pg["fm"])   # 原始引用（保 -copy 后缀，溯源区标「复制」）
         # ★ 内链可点（2026-11-11）：`[[slug]]` 原来只是字面文本，点不动。
         #   解析器一次建表，新页 / 老页回退两支共用一个；没解析上的目标留成
         #   带说明的 span，绝不做成 404 死链，并由面板给一句可见文字说明。
@@ -459,13 +486,17 @@ def _approval_workarea_ctx(slug: str) -> dict:
     #   抛错）——「三个 return 分支都要带」是同一条教训（见 mutex_msg 的注释）。
     empty_tags = {"tags": [], "tag_vocab_json": "[]", "tag_err": "",
                   "tag_max_n": wa.TAG_MAX_N}
+    # ★ 受控 domain 清单（Meta/ontology.md 的「领域」表，进程内缓存）：
+    #   三个 return 分支都带，模板 _approval_domain.html 的下拉要遍历它。
+    domains = wstore.ontology_domains()
     if not slug:
         return {"ok": False, "empty": True, "err": "没有可预览的草稿",
                 "mutex_msg": mutex, "related": [], "related_state": "none",
                 "related_err": "", "related_note": "",
                 "related_auto": False,
                 "ordinary": False, "merge_targets": [],
-                "merge_err": "", **empty_tags}
+                "merge_err": "", "domain": "", "domains": domains,
+                "domain_err": "", **empty_tags}
     info = wa.read("draft", slug)
     if not info.get("ok"):
         return {"ok": False, "empty": True, "slug": slug,
@@ -474,7 +505,8 @@ def _approval_workarea_ctx(slug: str) -> dict:
                 "related_err": "", "related_note": "",
                 "related_auto": False,
                 "ordinary": False, "merge_targets": [],
-                "merge_err": "", **empty_tags}
+                "merge_err": "", "domain": "", "domains": domains,
+                "domain_err": "", **empty_tags}
     # ★ 草稿编号 D<draft_id>（稳定自增 id）只在左侧列表显示（_approval_list.html），
     #   工作区标题行 2026-11-11 起可点击直改标题，不再重复 Dn。
     body = info["body"] or ""
@@ -521,17 +553,26 @@ def _approval_workarea_ctx(slug: str) -> dict:
     # ★ 候选新旧拆分：以「被覆盖页当前 candidates」为历史真值，草稿里不在此列的
     #   即本次新增。复用 frontmatter 的 candidates（页面即分组的唯一真值），不引入
     #   第二套口径（与第十步守恒守卫同源）。
+    # ★★ 2026-11-30：`info["candidates"]` 现在是**原始引用**（复制件是 `"463-copy"`
+    #   字符串），直接拿它做集合差，会把 `"463-copy"` 当成「另一个新候选」，
+    #   而候选卡的 `cand_id` 是裸 int 463 —— 交集永远空，`is_new` 恒 False。
+    #   症状正是用户实测的「复制进《AI数学》的那条既不高亮、也没有复制标记」。
+    #   判据拆成两件事、都按裸 id：新旧用 `_cand_ids`（复制件并入裸 id）；
+    #   「是不是复制件」由 `copy_cand_ids` 单独回答，**与是否有 merges 目标无关**
+    #   （复制到待审批草稿时没有 target_page，标记同样要能画出来）。
     new_cand_ids = set()
     merge_new_n = 0
     merge_hist_n = 0
+    draft_bare = set(wstore._cand_ids(info.get("fm") or {}))
+    copy_ids = set(wstore.copy_cand_ids(info.get("fm") or {}))
     if target_page is not None:
         old_ids = set(wstore._cand_ids(target_page.get("fm") or {}))
-        draft_ids = list(info.get("candidates") or [])
-        new_cand_ids = set(draft_ids) - old_ids
+        new_cand_ids = draft_bare - old_ids
         merge_new_n = len(new_cand_ids)
-        merge_hist_n = len(set(draft_ids) & old_ids)
+        merge_hist_n = len(draft_bare & old_ids)
     for c in detail:
         c["is_new"] = c["cand_id"] in new_cand_ids
+        c["is_copy"] = c["cand_id"] in copy_ids
     # ★ 可能相关的已入库页（2026-11-11）：模型推荐 + 带指纹的缓存，结果在
     #   `meta/related.json`。这里**只读缓存**（纯文件 IO、零 LLM、零 DB）——
     #   本函数有 13 个调用点，含审批对话后的 OOB 刷新，任何一次渲染起模型
@@ -584,6 +625,12 @@ def _approval_workarea_ctx(slug: str) -> dict:
         "empty": False,
         "slug": slug,
         "title": info["fm"].get("title") or slug,
+        # ★ 领域就地改（2026-12-02）：当前草稿 domain + 受控清单（下拉选项）。
+        #   domain 改的是 frontmatter 字段、不换 slug、不影响草稿文件名，
+        #   与标题不同（标题会同步改 slug），故保存后无需迁移审批标记等。
+        "domain": str(info["fm"].get("domain") or "").strip(),
+        "domains": domains,
+        "domain_err": "",
         "candidates": info.get("candidates") or [],
         # ★ 标签编辑器（2026-11-16 用户提「审核页面应该有编辑 tags 的地方」）：
         #   当前草稿的标签、全库词表（输入时提示「库里已有的」）、以及上一次
@@ -614,6 +661,10 @@ def _approval_workarea_ctx(slug: str) -> dict:
         #   审批者一眼知道这批真正新来几条（否则并入一个候选很多的页时一堆不分新旧）。
         "merge_new_n": merge_new_n,
         "merge_hist_n": merge_hist_n,
+        # ★ 复制件数（2026-11-30）：`copy_into` 让并入稿里出现 `463-copy` 这类镜像，
+        #   「新增 1」说不清它是新判断还是借来的判断 —— 单独给出条数，模板据此
+        #   在提示行里点名「其中 N 条是复制件」，与卡片上的「复制」角标同口径。
+        "copy_n": len(copy_ids),
         "merge_page": merge_page,
         "diff": diff,
         "n_del": sum(1 for x in diff if x["kind"] == "del"),
@@ -796,6 +847,78 @@ def approval_tags(request):
                    if str(t).strip()]
     log.info("wiki 标签：%s → %s", slug, "、".join(ctx["tags"]) or "（空）")
     return frag(ctx)
+
+
+# ---------------------------------------------------------------------------
+# 审批浮层领域直改（2026-12-02）：domain 是受控单继承分类法，取值只能来自
+# Meta/ontology.md 的「领域」表。审批时点一下当前 domain 就地改成下拉选择，
+# 不必再走审批对话打字说「把域改成…」。改 domain 走与对话同一套
+# wa.set("domain") 链（含受控清单校验），所以没有第二套写路径。
+# ---------------------------------------------------------------------------
+
+def approval_domain(request):
+    """GET ?slug=x[&cancel=1]：领域行两种形态的片段（根节点 .approval-domain）。
+
+    默认返回编辑态（下拉 select + 保存/取消）；cancel=1 返回展示态（纯取消用）。
+    ★ GET 只读：只渲染片段，不写 .drafts/。
+    """
+    slug = (request.GET.get("slug") or "").strip()
+    ctx = _approval_workarea_ctx(slug)
+    if not ctx.get("ok"):
+        # 草稿没了（并发退稿 / 入库）：不回片段、不换节点，旧 domain 原地留着
+        return HttpResponse("", status=404)
+    ctx["edit"] = request.GET.get("cancel") != "1"
+    return render(request, "wiki/_approval_domain.html", ctx)
+
+
+@require_POST
+def approval_domain_save(request):
+    """POST：应用 domain 修改 → 回整个工作区 + 左侧列表 oob。
+
+    ★ 改 domain 不换 slug（草稿文件在 .drafts/<slug>.md，domain 只是 frontmatter
+      字段），选中不用跟着动 —— 但工作区要刷新以显示新值、左右栏状态一致。
+    ★ 判据全在 `wa.set("domain")`（受控清单校验），本视图不复制「值是否在清单
+      里」这条判断，复制就会漂（页面放行、写盘拒绝）。
+    ★ 失败回工作区片段并挂 domain_err（编辑态保持、选择不丢），模式同 title_err。
+    """
+    slug = (request.POST.get("slug") or "").strip()
+    want = (request.POST.get("domain") or "").strip()
+
+    def fail(text):
+        log.warning("wiki 审批领域直改被拒：%s（%s）", slug, text)
+        ctx = _approval_workarea_ctx(slug)
+        ctx["edit"] = True
+        ctx["domain_err"] = text
+        return HttpResponse(render_to_string(
+            "wiki/_approval_workarea.html", ctx, request=request))
+
+    # ★ 草稿读不到（并发退稿 / 入库）回 404：前端保持原样，绝不回一个「空 domain」
+    #   —— 那看起来像「领域被清空了」。与 approval_tags 同口径。
+    info = wa.read("draft", slug)
+    if not info.get("ok"):
+        return HttpResponse(info.get("err") or "读不到这份草稿", status=404)
+    if msg := _compile_running_guard():
+        return fail(msg)
+    if not slug:
+        return fail("缺少 slug")
+    if not want:
+        return fail("领域不能为空")
+    ok, payload = wa.set("domain", {"slug": slug, "domain": want})
+    if not ok:
+        return fail(str(payload))
+    log.info("wiki 审批领域直改：%s → %s", slug, want)
+    shell = _approval_shell_ctx(request)
+    html = render_to_string("wiki/_approval_workarea.html",
+                            _approval_workarea_ctx(slug), request=request)
+    html += render_to_string(
+        "wiki/_approval_list.html",
+        {"drafts": shell["drafts"], "count": shell["count"],
+         "selected_slug": slug, "approved": shell["approved"], "oob": True},
+        request=request)
+    resp = HttpResponse(html)
+    resp["HX-Trigger"] = json.dumps(
+        {"wikiFlash": {"msg": payload.get("note") or "领域已更新"}})
+    return resp
 
 
 @require_POST
@@ -1009,7 +1132,7 @@ def _approval_chat_ctx(err: str = "", selected_slug: str = None) -> dict:
 #: ★ 2026-11-13 补 `merge_into`：它生成/更新一份并入稿、并把源稿整份归档，
 #:   却不是 `set`；只认 set 会让「一句话并入已入库页」成功落盘、界面却什么都
 #:   没变 ——「自动卷入审批」必须看得见。收成一处，别在调用点再写一遍。
-PANEL_WRITE_TOOLS = frozenset(("set", "merge_into"))
+PANEL_WRITE_TOOLS = frozenset(("set", "merge_into", "copy_into"))
 
 
 def _set_succeeded(res: dict) -> bool:
@@ -1096,7 +1219,8 @@ def _approval_chat_result_html(request, res, selected_slug: str) -> str:
     # ★ 结果草稿不一定叫 `<to>`：已有并入稿可能是旧版「原地改判」留下的源稿名
     #   （2026-11-13），所以认 payload 的 `draft`，`to` 只作旧形状兜底。
     for act in res.get("actions") or []:
-        if act.get("tool") != "merge_into" or not act.get("ok"):
+        # copy_into 同理：选中切到目标稿，当场看见复制件（源稿保留不动）。
+        if act.get("tool") not in ("merge_into", "copy_into") or not act.get("ok"):
             continue
         payload = act.get("result")
         if isinstance(payload, dict):

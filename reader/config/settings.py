@@ -209,8 +209,8 @@ FAST_REFRESH_DEFAULT_MIN = int(env("FAST_REFRESH_DEFAULT_MIN", "15"))
 
 # ---------------------------------------------------------------- 周期总结（M7）
 SUMMARY_ENABLED = env("SUMMARY_ENABLED", "1") == "1"
-SUMMARY_HOUR = int(env("SUMMARY_HOUR", "7"))                  # 07:30 编排
-SUMMARY_MINUTE = int(env("SUMMARY_MINUTE", "30"))
+SUMMARY_HOUR = int(env("SUMMARY_HOUR", "12"))                 # 12:00 编排（2026-11-29 起由 07:30 后移：避开合盖/刚开盖网络不稳，见 SUMMARY_WINDOW_HOUR 注释）
+SUMMARY_MINUTE = int(env("SUMMARY_MINUTE", "0"))
 SUMMARY_WINDOW_HOUR = int(env("SUMMARY_WINDOW_HOUR", "6"))    # 窗口边界 06:00
 # ★ 补救刷新后最多等多久让 feed 变新鲜（不是"盲睡"，而是每 POLL_SEC 复检一次）。
 #   2026-10-22 实测：机器 20:27 睡到 07:54，日报 08:12 采集时仍有 36 个源停在 20:17；
@@ -233,15 +233,15 @@ SUMMARY_GUARD_MIN = int(env("SUMMARY_GUARD_MIN", "30"))       # 兜底检查间�
 SUMMARY_STALE_MIN = int(env("SUMMARY_STALE_MIN", "90"))       # 死线程残留超此挂钟年龄 → 重置（活线程永不重置，见 summary._ACTIVE_RUNS）
 
 # ---------------------------------------------------------------- 周报（M9）
-# 周报 = 过去 7 天日报的合集（不重采、不重判），每周日中午跑一次。
+# 周报 = 过去 7 天日报的合集（不重采、不重判），每周日下午跑一次（14:00，给当天日报留出落盘余量）。
 WEEKLY_ENABLED = env("WEEKLY_ENABLED", "1") == "1"
 WEEKLY_WEEKDAY = int(env("WEEKLY_WEEKDAY", "6"))             # 0=周一 … 6=周日
-WEEKLY_HOUR = int(env("WEEKLY_HOUR", "12"))
+WEEKLY_HOUR = int(env("WEEKLY_HOUR", "14"))
 WEEKLY_MINUTE = int(env("WEEKLY_MINUTE", "0"))
 # ★ 缺日报时的重试窗口（小时）：只针对**当天**日报（它还在被 guard 补跑，很可能马上出来）；
 #   缺的是历史某天 → 立即 fail，交给手动（历史日报不会自己出现）。
 WEEKLY_RETRY_HOURS = int(env("WEEKLY_RETRY_HOURS", "2"))
-# ★ 独立预算池：周日 12:00 时当天日报已花掉一部分，周报挤在总结池里会撞闸
+# ★ 独立预算池：周日 14:00 时当天日报已花掉一部分，周报挤在总结池里会撞闸
 #   （撞闸的表现是"周报没生成也没报错"）。单次实测 ≈¥0.13。
 WEEKLY_BUDGET_CNY = float(env("WEEKLY_BUDGET_CNY", "0.5"))
 WEEKLY_MAX_CALLS = int(env("WEEKLY_MAX_CALLS", "2"))
@@ -262,7 +262,17 @@ SUMMARY_MAX_ATTEMPT = int(env("SUMMARY_MAX_ATTEMPT", "3"))       # 单日自动�
 SUMMARY_GAP_LOOKBACK_DAYS = int(env("SUMMARY_GAP_LOOKBACK_DAYS", "30"))
 # 分层阈值（S3 单篇 → S2 按源 → S1 按分类 → S0 全局；S=summary，不是分级 L）
 # ★ 命名于 2026-10-29 从 L1/L2/L3/L0 改为 S3/S2/S1/S0：与分级 L 前缀彻底分开。
-SUMMARY_S3_CHARS = int(env("SUMMARY_S3_CHARS", "3000"))       # 单篇 > 此字数走 S3 压缩
+# ★ 2026-11-27：S3 触发阈值对齐素材上限（1200）。语义变成「超过素材上限
+#   的正文一律走 S3 全文压缩」——此前 1200~3000 区间被 condense 截断丢信息却
+#   不压缩（两头不讨好），3000+ 虽走 S3 但读的是已截断的残文。现在 S3 读
+#   全文分片压缩，凡会被截断的文章都交给 S3，信息不再丢。
+SUMMARY_S3_CHARS = int(env("SUMMARY_S3_CHARS", "1200"))       # 单篇 > 此字数走 S3 全文压缩
+# ★ S3 单篇摘要优先走 Agnès（2026-11-27）：免费侧降本，失败自动回退 DeepSeek。
+#   覆盖日报 S3 与分级后预热（summary.warm_s3）。S2/S1/S0 汇总与合成仍走 DeepSeek。
+SUMMARY_S3_PREFER_AGNES = env("SUMMARY_S3_PREFER_AGNES", "0") == "1"
+# ★ S3 全文分片的单片字数（2026-11-27）：复用 wiki 对话 split_body 的均衡切片，
+#   每片目标字数，片数无上限（超长文自动加片，绝不丢尾部）。
+SUMMARY_S3_CHUNK_CHARS = int(env("SUMMARY_S3_CHUNK_CHARS", "3000"))
 SUMMARY_S2_MIN = int(env("SUMMARY_S2_MIN", "8"))              # 单源 ≥ 此条数走 S2
 # ★ 单源条目超过此数 → 先分批各自汇总、再合并成一段（core/summary.py `_s2_pass`）。
 #   起因（实测）：某源一个窗口 34 条同源动态，一次做同主题去重/合并

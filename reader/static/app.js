@@ -136,18 +136,6 @@
   }, true);
 
   /* ---------------- 右键菜单 ---------------- */
-  /* 同一分类下的所有分组（给 feed 的「移入分组」用）。
-     ★ P0 只在**同分类内**移动：跨分类 = 改 Miniflux 归属，会清零该源的解析错误
-       计数、让历史条目改属、并改变判据继承（见方案 §4.3）—— 后端也会拒绝。 */
-  function siblingGroups(node) {
-    var cat = node.closest(".node.cat");
-    if (!cat) return [];
-    return Array.prototype.slice.call(cat.querySelectorAll(".node.group")).map(function (g) {
-      var a = g.querySelector("a");
-      return { id: g.getAttribute("data-group"), title: a ? a.textContent.trim() : "" };
-    });
-  }
-
   /* 手动顺序属于"这一层"，所以每一行的菜单只撤销**它自己那一层**。
      这一层没被拖过（`data-ord="0"`，由 treeorder.apply 按库里有没有行给）就什么都不加
      —— 点了没反应的菜单项是噪音，不是功能。 */
@@ -185,8 +173,8 @@
           { label: "删除分组（源回到分类下）", act: "grp-delete",
             group: node.getAttribute("data-group"), title: ga ? ga.textContent.trim() : "" }
         ];
-        /* ★ 目录行撤销的是**目录之间**这一层（拖动目录行排出来的）；组内 feed 的顺序
-           要到那一组里的 feed 行上恢复 —— 两层各撤各的，一个菜单项只管一层。 */
+        /* ★ 目录行撤销的是**目录之间**这一层（拖动目录行排出来的）。
+           组内 feed 的顺序只能靠拖动调整 —— feed 层已不给撤销入口。 */
         pushOrderReset(gitems, node, "目录");
         return gitems;
       }
@@ -201,8 +189,8 @@
         items.push({ label: "添加 feed…", act: "feed-add",
                      cat: node.getAttribute("data-cat"), group: "" });
         items.push({ label: "新建分组…", act: "grp-create", cat: node.getAttribute("data-cat") });
-        /* ★ 只管「分类之间」这一层。这一层下面的「目录之间」「本分类的 feed」
-           到目录行 / feed 行上各自撤销 —— 一个菜单项管一层，才不会撤错。 */
+        /* ★ 只管「分类之间」这一层；「目录之间」到目录行上撤销 ——
+           一个菜单项管一层，才不会撤错。 */
         pushOrderReset(items, node, "分类");
         if (empty) {
           /* ★ 空分类没有源可刷，不显示「立即刷新」；改给「移除」。 */
@@ -224,8 +212,18 @@
         items.push({ label: "查看 prompt", act: "prompt", scope: scope });
       }
 
+      /* feed 级菜单的 id：下面多个动作（暂停/重命名/删除）都要用。
+         ★ 必须在构造菜单项**之前**赋值 —— 之前漏传 feed 导致暂停/恢复报「缺 feed_id」。 */
+      var feedId = scope.split(":")[1];
+
       // ★ 立即刷新与快速刷新开关**解耦**：没开启快速刷新的源也能手动刷一次
       items.push({ label: "立即刷新", act: "refresh", scope: scope });
+
+      // ★ 暂停 / 恢复刷新（Miniflux "Do not refresh this feed"）。暂停后
+      //   该源不再被定时抓取；树上加 ⏸ 标记 + 标题变灰，右键可恢复。
+      var paused = node.getAttribute("data-disabled") === "1";
+      items.push({ label: paused ? "恢复刷新" : "暂停刷新",
+                   act: paused ? "feed-resume" : "feed-pause", scope: scope, feed: feedId });
 
       // ★ 快速刷新只在 feed 级：关掉时就叫「开启」，开着就叫「关闭」
       var fastOn = !!node.querySelector(".fast");
@@ -237,26 +235,13 @@
       items.push({ label: trOn ? "关闭标题翻译" : "开启标题翻译",
                    act: trOn ? "tr-off" : "tr-on", scope: scope });
 
-      /* ---- 分组移动（右键与拖动同一条路）---- */
-      var feedId = scope.split(":")[1];
-      var raw = node.getAttribute("data-group") || "";
-      var cur = raw === "0" ? "" : raw;            // data-group="0" = 未分组
-      var groups = siblingGroups(node);
-      groups.forEach(function (g) {
-        if (String(g.id) !== cur) {
-          items.push({ label: "→ 移入「" + g.title + "」", act: "grp-move",
-                       feed: feedId, group: g.id });
-        }
-      });
-      if (cur) items.push({ label: "→ 移出分组", act: "grp-move", feed: feedId, group: "" });
-      // 分类下没有分组时**什么都不加**：空提示只是噪音，建组入口本来就该在分类行。
-
-      /* 撤销拖动重排 —— 撤的是**这一行所在那一层**（组内 or 分类根），标签跟着走。 */
-      pushOrderReset(items, node, cur ? "本组内 feed" : "本分类 feed");
+      /* ★ 换分组 / 组内排序都只走拖动（2026-11-30 用户拍板）：右键不再给
+         「移入 / 移出分组」和 feed 层的「恢复默认顺序」—— 拖动已经是同一条
+         路，重复入口只是让菜单变长。 */
 
       /* ---- feed 自身的编辑（写 Miniflux）----
          ★ 重命名放最后、删除放倒数第二：改名是常用动作但排在危险项之后不显眼，
-           而删除必须靠后且带确认。★ 不提供「切换分类」入口（跨分类的代价见服务端）。 */
+           而删除必须靠后且带确认。★ 不提供「切换分类」菜单项（跨分类靠拖动，弹确认）。 */
       var fa = node.querySelector("a");
       items.push({ label: "重命名", act: "feed-rename",
                    feed: feedId, title: fa ? fa.textContent.trim() : "" });
@@ -310,7 +295,11 @@
   };
 
   /* ★ 用 DOM 节点 + textContent 拼菜单，不用 innerHTML：
-     菜单里会出现**用户自己起的组名**，innerHTML 拼接等于把组名当 HTML 解析。 */
+     菜单里会出现**用户自己起的组名**，innerHTML 拼接等于把组名当 HTML 解析。
+     ★ 定位：默认贴鼠标右下，但先显示出来量一次真实尺寸 —— 文章在页面底部时
+       menu 高 70vh 从鼠标往下展开，大半菜单会掉到视口外看不见（用户实测）。
+       超出右/下边界就翻到鼠标左/上方，`position:fixed` + clientX/Y 同为视口坐标，
+       量到的 offsetWidth/Height 直接可比，不用加 scroll 偏移。 */
   function showCtxMenu(x, y, items) {
     var menu = document.getElementById("ctx-menu");
     if (!menu) return;
@@ -322,10 +311,20 @@
       b.textContent = it.label;
       menu.appendChild(b);
     });
-    menu.hidden = false;
-    menu.style.left = x + "px";
-    menu.style.top = y + "px";
+    menu.hidden = false;          // 必须先显示，display:none 时量不到尺寸
+    menu.style.left = "0px";      // 归零再量，避免上一次的定位影响
+    menu.style.top = "0px";
     menu._items = items;
+
+    var gap = 6;                  // 菜单与视口边缘留一点缝
+    var vw = window.innerWidth || document.documentElement.clientWidth;
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    var mw = menu.offsetWidth;
+    var mh = menu.offsetHeight;
+    var left = (x + mw + gap > vw) ? Math.max(gap, x - mw - gap) : x + gap;
+    var top = (y + mh + gap > vh) ? Math.max(gap, y - mh - gap) : y + gap;
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
   }
 
   function hideCtxMenu() {
@@ -619,15 +618,9 @@
         if (!r.ok) { window.toast("删除失败：" + (r.error || "未知错误"), 6000); return; }
         location.reload();
       });
-    } else if (item.act === "grp-move") {
-      postForm("/groups/move", { feed_id: item.feed, group_id: item.group })
-        .then(function (r) {
-          if (!r.ok) { window.toast("移动失败：" + (r.error || "未知错误"), 6000); return; }
-          window.toast(r.detail || "已移动", 2000);
-          location.reload();
-        });
 
     /* ---------------- 拖动重排：撤销整层的手动顺序 ----------------
+       ★ 只用于分类层 / 目录层（feed 层的撤销入口已随右键精简撤掉）。
        ★ 默认顺序是后端算的（名称 / 创建序 / 未读优先），前端无从推断，
          所以这里必须 reload 才能看到复原后的顺序；成功不 reload 就成了
          "点了没反应"。拖动本身不需要 reload（DOM 已经是新顺序）。 */
@@ -642,6 +635,17 @@
     /* ---------------- feed 重命名 / 删除（写 Miniflux，不可逆）----------------
        ★ 删除前把后果说全：Miniflux 会连这个源的**全部条目**一起删，不是"取消
          订阅但留历史"。只写"确定删除吗"等于没说。 */
+    } else if (item.act === "feed-pause" || item.act === "feed-resume") {
+      var disable = item.act === "feed-pause";
+      postForm("/tree/feed/pause", { feed_id: item.feed, disabled: disable ? "1" : "0" })
+        .then(function (r) {
+          if (!r.ok) { window.toast("操作失败：" + (r.error || "未知错误"), 6000); return; }
+          window.toast(r.detail || (disable ? "已暂停刷新" : "已恢复刷新"), 2000);
+          // 树上标记 / 变灰要重绘，直接 reload 最稳（与重命名一致）
+          setTimeout(function () { location.reload(); }, 400);
+        }).catch(function () {
+          window.toast("请求失败，请重试", 6000);
+        });
     } else if (item.act === "feed-rename") {
       var fnew = prompt("重命名订阅源", item.title || "");
       if (!fnew || fnew === item.title) return;
@@ -1663,8 +1667,9 @@
        1) **同一层、同一种行**（分类↔分类、目录↔同分类内的目录、feed↔同一层的 feed）
           = 重排：画插入线，松手后把**整层**顺序落库。
        2) feed 落在别一层的目录行 / 分类行 / 那些行里的 feed 上 = 换分组（原有语义）。
-          跨分类照旧拦：改 Miniflux 的 category_id 会清零 parsing_error_count、
-          把历史条目整体改属、立刻切换判据继承。
+          落在**别的分类** = 跨分类移动：改 Miniflux 的 category_id，会清零
+          parsing_error_count、把历史条目整体改属、立刻切换判据继承 ——
+          前端弹确认说明，后端照做 + 清理本地分组归属（同名分组迁移）。
        3) 其余一律不落（例如把目录拖到 feed 上）—— 混排不支持，目录段与裸 feed 段
           各自一层，插过去没有对应的存储位置。
      ★ 分类行 / 目录行**只有 `.grip` 手柄**能拖（`draggable` 在手柄上，不在行上）：
@@ -1856,7 +1861,7 @@
       });
   }
 
-  /* feed 换分组 / 出组（同分类内）。 */
+  /* feed 换分组 / 出组（同分类内）；跨分类 = 改 Miniflux 归属（弹确认）。 */
   function moveToGroup(target) {
     var node = drag.node;
     var feedCat = node.getAttribute("data-cat");
@@ -1865,10 +1870,33 @@
     var targetCat = catNode ? catNode.getAttribute("data-cat") : null;
     setDropNode(null);
 
+    /* 落在别的分类 = 跨分类移动。代价得先说清（后端照做，这里只负责确认）： */
     if (String(feedCat) !== String(targetCat)) {
-      window.toast("跨分类移动暂未开放：会清零解析错误计数并改写历史归属", 6000);
+      /* 目标是别分类下的目录行：跨分类只能落到「分类根」（同名分组由后端迁），
+         直接改指目标分类行，语义更清楚。 */
+      var feedTitle = node.querySelector("a") ? node.querySelector("a").textContent.trim() : "这个源";
+      var destName = catNode && catNode.querySelector("a")
+        ? catNode.querySelector("a").textContent.trim() : "新分类";
+      if (!confirm("把「" + feedTitle
+                 + "」移动到分类「" + destName + "」？\n\n"
+                 + "· 该源的全部历史条目会改属到新分类\n"
+                 + "· 解析错误计数会清零（正在报错的源会被洗白）\n"
+                 + "· 分级判据改为继承新分类的配置\n"
+                 + "· 若新分类下存在同名目录，会自动加入，否则落在分类根")) return;
+      postForm("/tree/feed/move",
+               { feed_id: node.getAttribute("data-feed"),
+                 target: "cat:" + targetCat })
+        .then(function (r) {
+          if (!r.ok) { window.toast("移动失败：" + (r.error || "未知错误"), 6000); return; }
+          window.toast(r.detail || "已移动到新分类", 2000);
+          if (r.warning) window.toast(r.warning, 8000);
+          location.reload();
+        }).catch(function () {
+          window.toast("移动请求失败，请重试", 6000);
+        });
       return;
     }
+
     if (isGroup &&
         String(target.getAttribute("data-group")) ===
           String(node.getAttribute("data-group"))) {
@@ -2127,6 +2155,11 @@
      ★ 有 ?msg= 深链待定位时调用方必须跳过（滚底会把精确跳到那条的动作覆盖掉）。 */
   function wcScrollBottom(box) {
     if (!box) return;
+    /* ★ 正在选字划线时不滚（2026-12-01）：流式回答逐字更新/收尾时会反复把
+       浮窗滚到底，用户选中某段回答文字准备划线时，选区会被拽飞、toolbar 错位，
+       看起来像"页面突然滚了一下"。选中有非空文字就跳过本次滚底，等松手再滚。 */
+    var sel = window.getSelection && window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;
     try { box.scrollTop = box.scrollHeight; } catch (err) {}
   }
 
@@ -2727,8 +2760,13 @@
      服务端响应里带 `#article-body-*` 的 OOB 片段，htmx 会自动用它替换正文 ——
      于是「列表 + 正文高亮」两处一起变，且滚动位置不动。 */
   function marksHxPost(url, fields, ctxOverride) {
-    var ctx = ctxOverride || marksCtx(document.querySelector(".marks"));
-    if (!ctx && !(fields && fields.source_type)) {
+    /* ★ fields 里若已显式给了 source_type/source_id，就以它为准、不再用
+       querySelector(".marks") 兜底 —— 兜底拿到的是文档里**第一个** marks 容器，
+       在「问AI」浮窗删对话消息上的划线时会把来源误判成文章正文（entry/report），
+       刷错容器、二次删除报"痕迹不存在"（2026-12-01）。 */
+    var hasSrc = !!(fields && fields.source_type && fields.source_id);
+    var ctx = ctxOverride || (hasSrc ? null : marksCtx(document.querySelector(".marks")));
+    if (!ctx && !hasSrc) {
       window.toast("找不到当前内容块", 2500); return;
     }
     /* source_type/source_id 是每个端点都需要的，统一在这里补上，
@@ -3153,7 +3191,15 @@
       /* ★ 点一下就删、不弹 confirm：× 只在 hover 才出、且精确指向这一条，
          误触率低；而原生 confirm 会打断阅读，正是要消掉的"不自然"。 */
       marksHoverHide();
+      /* ★ 显式带上这条高亮所属的来源（source_type/source_id）：
+         marksHxPost 的兜底会去 querySelector(".marks") 找**文档里第一个** marks
+         容器 —— 在「问AI」浮窗里删对话消息上的划线时，那会拿到文章正文的
+         entry/report 容器，刷新错地方、二次删除还报"痕迹不存在"（2026-12-01）。
+         marksCtx(el) 会顺着 data-mark-type 向上找到正确的 chat 来源。 */
+      var src = marksCtx(el);
       marksHxPost("/wiki/mark/delete", {
+        source_type: src ? src.type : "",
+        source_id: src ? src.id : "",
         kind: isAn ? "annotation" : "highlight", id: id
       });
       window.toast("已删除" + (isAn ? "批注" : "划线"), 1800);
@@ -3447,11 +3493,18 @@
     if (!tgt || !tgt.closest) return;
     var body = tgt.closest(".ai-panel-body");
     if (!body) return;
-    /* ★ 片段刚加载完（首次打开）就滚到底看到最新回答（2026-11-19）。
-       深链 ?msg= 待定位时不滚，交给 tryLocate 精确跳到那条。 */
-    if (!locateMsgId) wcScrollBottom(body);
     var panel = body.closest(".ai-panel");
-    if (panel && panel === aiPendingAuto) { aiPendingAuto = null; aiTryAutosend(panel); }
+    /* ★ 只有「对话片段首次加载」这一次滚到底（2026-12-01）。
+       划线/编辑/删除消息上的痕迹走 OOB 替换同一条消息，也会触发本监听，
+       但那是局部更新，不该把浮窗拽到底 —— 之前这里无条件滚底，正是
+       「划完线视线突然跳到底」的根因（选区已被 OOB 替换清空，靠选区判断
+       也拦不住）。aiPendingAuto 只在首次 GET 前设置、在这里清空，恰好是
+       这次「首次加载」的可靠标记。深链 ?msg= 待定位时不滚，交给 tryLocate。 */
+    if (panel && panel === aiPendingAuto) {
+      aiPendingAuto = null;
+      if (!locateMsgId) wcScrollBottom(body);
+      aiTryAutosend(panel);
+    }
   });
 
   /* ---------------- 对话输入框：提交 / 草稿 ----------------

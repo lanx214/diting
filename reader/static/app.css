@@ -101,6 +101,21 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 /* 异常标记：三角形内嵌感叹号。尺寸贴近 favicon（16px）但略小，不抢标题的视线 */
 .warn-icon { display: block; width: 13px; height: 13px; }
 
+/* 暂停刷新标记（Miniflux "Do not refresh this feed"）。刻意做得低调：muted 色调，
+   放在 favicon 与标题之后、异常图标之前，不抢未读数与警告的视觉权重。 */
+.pause {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: help;
+  user-select: none;
+  opacity: .85;
+}
+/* 暂停的 feed 标题变灰：一眼看出它不再更新，同时整行仍在树里可点开看历史 */
+.node.feed.is-paused > .node-row > a { color: var(--muted); }
+.node.feed.is-paused > .node-row > .favicon { opacity: .55; }
+
 /* 快速刷新已开启（M6） */
 .fast {
   flex: 0 0 auto;
@@ -748,6 +763,22 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
 .grid th { background: #f3f2ed; font-weight: 600; }
 .grid td.wrap { white-space: normal; word-break: break-word; }
 .meta { color: var(--muted); font-size: 12px; margin: 6px 0; }
+/* ★ 复制件角标（2026-11-30）：与「新增」的蓝徽标有意用不同色（琥珀），一眼能分开
+   「本页自己有这条判断」和「本页借了别处的主编件」。
+   ⚠ 原来写的是 `border: 1px solid var(--border)` —— 这个变量在本文件里**不存在**
+   （只有 --line / --muted / --accent …），CSS 变量解析失败会让整条 border 声明失效，
+   角标退化成一段裸文字，看起来就像「根本没有标记」。变量色只许用已定义的那几个。 */
+.copy-badge {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #8a6a14;
+  border: 1px solid #e4d3a4;
+  background: #fbf4e3;
+}
 .prompt-box {
   background: #fbfbf9;
   border: 1px solid var(--line);
@@ -1009,6 +1040,26 @@ a.tag-more:hover { color: var(--text); }
   border: 1px solid var(--line); border-radius: 4px;
   background: transparent; color: inherit;
 }
+/* 领域直改（2026-12-02）：domain 文本是可点按钮，悬停虚线提示可点；
+   下拉选受控清单，编译中禁用同口径 */
+.approval-domain { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.domain-label { font-size: 12px; color: var(--muted); padding-top: 1px; }
+.approval-domain button.domain-edit {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0;
+  cursor: pointer; text-align: left;
+}
+.approval-domain button.domain-edit:hover code {
+  text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 3px;
+}
+.approval-domain button.domain-edit:disabled { cursor: default; }
+.approval-domain button.domain-edit:disabled code { text-decoration: none; }
+.domain-edit-form { display: flex; align-items: center; gap: 8px; }
+.domain-select {
+  font: inherit; font-size: 14px; padding: 3px 6px; min-width: 140px;
+  border: 1px solid var(--line); border-radius: 4px;
+  background: transparent; color: inherit;
+}
+.domain-select option { color: #000; background: #fff; }
 .approval-cols { display: flex; gap: 14px; align-items: flex-start; }
 .approval-left { flex: 0 0 340px; max-width: 340px; }
 .approval-right { flex: 1 1 auto; min-width: 0; }
