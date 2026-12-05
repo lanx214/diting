@@ -198,6 +198,15 @@ try:
     from core import summary  # noqa: E402
     S0 = summary.S0_USER
     check("S0 第四节叫「谛听札记」", "## 四、谛听札记" in S0)
+    check("S0 第五节叫「值得动手」", "## 五、值得动手" in S0)
+    check("行动项不写派发/待办/看板", all(k in S0 for k in ("不写派发", "不写待办", "不写看板")))
+    check("行动项优先从 L3 挑但不硬过滤", "优先从 〔L3〕里挑" in S0 and "不因级别低就漏" in S0)
+    check("行动项不计入正文预算", "不计入上面\n    1800 字正文预算" in S0)
+    # 周报基于日报做二次提炼，编号顺延到六，系统异常段让位到七
+    from core import weekly as _wk_action  # noqa: E402
+    check("W0 第六节叫「本周值得动手」", "## 六、本周值得动手" in _wk_action.W0_USER)
+    check("周报行动项基于日报去重归并 + 挖跨天新项",
+          "去重 + 归并" in _wk_action.W0_USER and "跨天才成立" in _wk_action.W0_USER)
     check("不再出现旧标题「我的观察与建议」", "我的观察与建议" not in S0)
     check("札记要求「至多 3 件」", "至多 3 件" in S0)
     # ★ 2026-11-23 用户定：日报札记的三件事已带引用、点名文章，必读/选读是

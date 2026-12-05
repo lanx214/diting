@@ -491,9 +491,9 @@ check("★ W0 要求写「star、划线、批注里的线索」（否则 star �
       "star、划线、批注里的线索" in wk.W0_USER)
 check("★ 明确要求线索跨 ≥2 条痕迹并禁止复述数量",
       "至少涉及 **2 条**" in wk.W0_USER and "本周星了 N 篇" in wk.W0_USER)
-check("★ 系统段只剩一章：异常为「六」（star 清单已移除）",
-      "## 六、本周异常" in wk.anomaly_section(_ANOM)
-      and "## 七、" not in wk.anomaly_section(_ANOM))
+check("★ 系统段只剩一章：异常为「七」（star 清单已移除；六留给模型的「本周值得动手」）",
+      "## 七、本周异常" in wk.anomaly_section(_ANOM)
+      and "## 六、" not in wk.anomaly_section(_ANOM))
 check("★ 概览不再重复加星数（已移到「五」首行，同一件事只写一遍）",
       "加星" not in wk.overview_section(
           datetime(2026, 10, 29).date(),
