@@ -11,7 +11,7 @@
     <span class="spacer"></span>
     <img class="favicon" src="{{ f.icon_url }}" alt="" loading="lazy">
     {% if f.has_cfg %}<span class="lmark" title="已配置分级判据（{{ f.cfg_from }}）">L</span>{% endif %}
-    <a href="/?sel=feed:{{ f.id }}&{{ qs }}" hx-get="/hx/entries?sel=feed:{{ f.id }}&{{ qs }}"
+    <a href="/?sel=feed:{{ f.id }}&{{ nav_qs }}" hx-get="/hx/entries?sel=feed:{{ f.id }}&{{ nav_qs }}"
        hx-target="#entry-list" hx-push-url="true" title="{{ f.title }}"
        draggable="false">{{ f.title }}</a>
     {% if f.disabled %}<span class="pause" title="已暂停刷新（Do not refresh this feed）">⏸</span>{% endif %}

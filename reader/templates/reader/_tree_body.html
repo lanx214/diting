@@ -2,7 +2,7 @@
   <li class="node root {% if filters.sel == 'all' %}active{% endif %}">
     <div class="node-row">
       <span class="spacer"></span>
-      <a href="/?sel=all&{{ qs }}" hx-get="/hx/entries?sel=all&{{ qs }}"
+      <a href="/?sel=all&{{ nav_qs }}" hx-get="/hx/entries?sel=all&{{ nav_qs }}"
          hx-target="#entry-list" hx-push-url="true">全部文章</a>
       {% if total_unread %}<span class="count">{{ total_unread }}</span>{% endif %}
     </div>
@@ -10,7 +10,7 @@
   <li class="node star {% if filters.sel == 'starred' %}active{% endif %}">
     <div class="node-row">
       <span class="spacer"></span>
-      <a href="/?sel=starred&{{ qs }}" hx-get="/hx/entries?sel=starred&{{ qs }}"
+      <a href="/?sel=starred&{{ nav_qs }}" hx-get="/hx/entries?sel=starred&{{ nav_qs }}"
          hx-target="#entry-list" hx-push-url="true">★ 星标文章</a>
     </div>
   </li>
@@ -25,7 +25,7 @@
         只在悬停时显形，避免"出现→行变宽→文字抖动"。{% endcomment %}
       <span class="grip" draggable="true" title="拖动重排分类顺序">⠿</span>
       <span class="arrow" data-toggle="cat-{{ cat.id }}" title="展开 / 收起">▼</span>
-      <a href="/?sel=cat:{{ cat.id }}&{{ qs }}" hx-get="/hx/entries?sel=cat:{{ cat.id }}&{{ qs }}"
+      <a href="/?sel=cat:{{ cat.id }}&{{ nav_qs }}" hx-get="/hx/entries?sel=cat:{{ cat.id }}&{{ nav_qs }}"
          hx-target="#entry-list" hx-push-url="true" draggable="false">{{ cat.title }}</a>
       {% if cat.has_error %}
         <span class="warn" title="{% for f in cat.error_feeds %}{{ f.title }}：{{ f.error_msg }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}">{% include "reader/_warn_icon.html" %}</span>
@@ -48,7 +48,7 @@
         <div class="node-row">
           <span class="grip" draggable="true" title="拖动重排本分类下的目录顺序">⠿</span>
           <span class="arrow" data-toggle="grp-{{ g.id }}" title="展开 / 收起">▼</span>
-          <a href="/?sel=group:{{ g.id }}&{{ qs }}" hx-get="/hx/entries?sel=group:{{ g.id }}&{{ qs }}"
+          <a href="/?sel=group:{{ g.id }}&{{ nav_qs }}" hx-get="/hx/entries?sel=group:{{ g.id }}&{{ nav_qs }}"
              hx-target="#entry-list" hx-push-url="true" title="分组：{{ g.title }}" draggable="false">{{ g.title }}</a>
           {% if g.has_error %}
             <span class="warn" title="{% for f in g.error_feeds %}{{ f.title }}：{{ f.error_msg }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}">{% include "reader/_warn_icon.html" %}</span>

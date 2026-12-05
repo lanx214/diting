@@ -13,6 +13,8 @@ urlpatterns = [
     # 通知点名旧文时前端靠它把那一行取出来插进列表再展开。
     path("hx/row/<int:entry_id>", views.hx_row, name="hx_row"),
     path("hx/mark-read", views.hx_mark_read, name="hx_mark_read"),
+    # 单条标已读（Ctrl/⌘+点击新标签页打开时同步写回；批量走上面那条）
+    path("hx/mark-read/<int:entry_id>", views.hx_mark_read_one, name="hx_mark_read_one"),
     # 单条退回未读（文章右键；与批量标已读不同，带 entry_id，写 Miniflux）
     path("hx/mark-unread/<int:entry_id>", views.hx_mark_unread, name="hx_mark_unread"),
     # ★ 立即刷新：POST 启动批次（后台线程），GET 查状态（前端轮询）

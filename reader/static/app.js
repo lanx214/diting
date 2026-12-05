@@ -1182,13 +1182,17 @@
     var row = e.target.closest(".entry-row");
     if (!row || e.target.closest("a, button, input, select, textarea")) return;
 
-    /* Ctrl/⌘+点击：新标签页打开原文（两参数才是标签页，带 features 会变弹窗） */
+    /* Ctrl/⌘+点击：新标签页打开原文（两参数才是标签页，带 features 会变弹窗）。
+       ★ 2026-12-05：打开的同时把这一条标已读 —— 原文都开在新标签页了，
+         界面上还留着「未读」就等于要人再点一次 ✓。写回失败只提示、不回滚
+         新标签页（打开原文是用户真实想要的动作，不能因为计数失败而作废）。 */
     if (e.ctrlKey || e.metaKey) {
       var url = row.dataset.url;
       if (!url) { window.toast("这条没有原文链接", 1600); return; }
       e.preventDefault();
       e.stopPropagation();
       window.open(url, "_blank");
+      markRowRead(row);
       return;
     }
 
@@ -1411,6 +1415,28 @@
       return;
     }
     setTimeout(function () { location.reload(); }, 420);
+  }
+
+  /* ★ 2026-12-05：Ctrl/⌘+点击新标签页打开原文时，把这一条同步标已读。
+     只对未读行发请求（已读行再 PUT 是空动作，还会把上游 changed_at 无端推后）。
+     先就地翻状态给即时反馈，失败再翻回来 —— 不重拉列表，否则在「未读」筛选下
+     这一行会当场消失，和 Miniflux 的手感相反。 */
+  function markRowRead(row) {
+    if (!row || row.getAttribute("data-unread") !== "1") return;
+    var id = (row.id || "").replace(/^row-/, "");
+    if (!id) return;
+    applyReadState(row, false);
+    postForm("/hx/mark-read/" + encodeURIComponent(id), {}).then(function (res) {
+      if (res && res.ok) {
+        refreshTreeCounts();
+        return;
+      }
+      applyReadState(row, true);
+      window.toast((res && res.error) || "标记已读失败", 3200);
+    }).catch(function () {
+      applyReadState(row, true);
+      window.toast("标记已读失败（网络错误）", 3200);
+    });
   }
 
   /* ★ 2026-11-27 再改：动作成功后**不再重拉列表**。

@@ -100,9 +100,14 @@ def _levels_value(levels) -> str:
 
 def _filters(request) -> dict:
     sel = request.GET.get("sel") or request.POST.get("sel") or "all"
-    status = request.GET.get("status") or request.POST.get("status") or "all"
+    # ★ 默认「未读文章」（2026-12-05）：点开全部文章 / 分类 / 分组 / 单源，
+    #   第一眼该是没读过的，而不是被已读历史冲掉。星标例外 —— 星标页的用处是
+    #   回看收藏，默认 unread 会让已读的收藏凭空消失。
+    #   显式 `?status=all`（工具栏点「所有文章」）仍然照常生效。
+    default_status = "all" if sel == "starred" else "unread"
+    status = request.GET.get("status") or request.POST.get("status") or default_status
     if status not in ("all", "unread"):
-        status = "all"
+        status = default_status
     q = (request.GET.get("q") or request.POST.get("q") or "").strip()
     return {"sel": sel, "status": status, "q": q, "levels": _levels_arg(request)}
 
@@ -375,6 +380,11 @@ def _tree_context(request, filters) -> dict:
         "tree": tree,
         "filters": filters,
         "qs": _query_without(filters, "sel"),
+        # ★ 侧栏跳转专用的查询串（2026-12-05）：**不带 status**。
+        #   树链接若原样继承当前 status，从「所有文章」点进一个分类还是 all，
+        #   "默认未读"就只能在刷新后生效。这里只保留 q / levels —— 搜到一半
+        #   换个分类继续搜是合理的，已读筛选则按各自范围重新取默认值。
+        "nav_qs": _query_without(dict(filters, status=""), "sel"),
         "sel_kind": kind,
         "sel_id": sid,
         "total_unread": sum(c.unread for c in tree),
@@ -638,6 +648,29 @@ def hx_mark_read(request):
 
     ctx = _entries_context(request, filters)
     return render(request, "reader/_entries.html", ctx)
+
+
+@require_POST
+def hx_mark_read_one(request, entry_id):
+    """把一篇未读条目标记为已读（Ctrl/⌘+点击新标签页打开时同步写回）。
+
+    ★ 和 `hx_mark_unread` 对称：只动这一条，返回 JSON 让 app.js 就地翻行状态。
+      不开单独的口径 —— 真正的写仍走 datasource.mark_read，与展开正文、
+      ✓ 按钮同一条链路（Miniflux 是已读状态的真相层）。
+    ★ 已读条目直接返回成功、不发写请求：Ctrl+点击已读行只是"再开一次原文"，
+      多打一次 PUT 既没意义，还会把上游的 changed_at 无端推后。
+    """
+    ds = get_datasource()
+    try:
+        entry = ds.get_entry(entry_id)
+        if entry is None:
+            return httpkit.err("条目不存在")
+        if entry.unread:
+            ds.mark_read([entry_id])
+    except Exception as exc:  # noqa: BLE001  Miniflux 对不存在的 id 抛 404
+        log.warning("mark_read 失败 entry=%s: %s", entry_id, exc)
+        return httpkit.err("标记为已读失败：%s" % exc)
+    return httpkit.ok("已标记为已读", entry_id=entry_id, unread=False)
 
 
 @require_POST
