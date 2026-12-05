@@ -1481,7 +1481,16 @@ def wait_until_fresh(end, *, deadline_min: int = None, poll_sec: int = None,
 
     meta, tree = _meta_index()
     nodes = _nodes_of(tree) or (fallback_nodes or {})
-    stale = _stale_details(nodes, end)
+
+    def _active(nodes: dict) -> dict:
+        """只保留未暂停的源：暂停源（Miniflux `disabled`）本就不刷新，
+        `last_success` 永远是旧的，算进「未更新」会白等一整轮 deadline。
+        与 refresh_stale / fastrefresh 同一口径。"""
+        return {fid: n for fid, n in nodes.items()
+                if not getattr(n, "disabled", False)}
+
+    active = _active(nodes)
+    stale = _stale_details(active, end)
     while True:
         checks += 1
         now = time.monotonic()
@@ -1496,9 +1505,9 @@ def wait_until_fresh(end, *, deadline_min: int = None, poll_sec: int = None,
 
         # 只在「首次 / 数量变化 / 每分钟」打日志，避免 20s 一条刷屏
         if checks == 1 or len(stale) != last_count or now - last_log_t >= 60:
-            log.info("等待 feed 更新：仍有 %s/%s 个源未更新，最多再等 %ss"
-                     "（第 %s 次检查）",
-                     len(stale), len(nodes), max(0, int(deadline - now)), checks)
+            log.info("等待 feed 更新：仍有 %s/%s 个源未更新（不含暂停源），"
+                     "最多再等 %ss（第 %s 次检查）",
+                     len(stale), len(active), max(0, int(deadline - now)), checks)
             last_log_t, last_count = now, len(stale)
 
         time.sleep(min(poll_sec, max(0.5, deadline - now)))
@@ -1511,7 +1520,8 @@ def wait_until_fresh(end, *, deadline_min: int = None, poll_sec: int = None,
         fresh_nodes = _nodes_of(tree)
         if fresh_nodes:
             nodes = fresh_nodes
-        stale = _stale_details(nodes, end)
+        active = _active(nodes)
+        stale = _stale_details(active, end)
 
 
 def _allow_refresh(day: _date, catch_up: bool) -> bool:
