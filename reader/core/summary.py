@@ -728,13 +728,15 @@ def _s0_pass(items, s1, by_cat, stats, run_id, anomalies, window_label,
     blocks = []
     covered = []
     for cat_id, cat in by_cat.items():
+        # ★ S0 的分类标题不带级别分布括号：S0 prompt 明令「不许解读分类分布」，
+        #   塞括号等于给它一条「只许看不许用」的无效输入，还让标题时有时无
+        #   （模型有时照抄、有时省略）。级别先验已由单条素材的〔Lx〕角标承载，
+        #   S1 那层的 _level_brief 保留（S1 需要它排序），S0 不再重复。
         if cat_id in s1:
-            blocks.append(f"### {cat['title']}（{_level_brief(cat['items'])}）\n"
-                          f"{s1[cat_id]['text']}")
+            blocks.append(f"### {cat['title']}\n{s1[cat_id]['text']}")
             covered.extend(s1[cat_id]["items"])
         else:
-            blocks.append(f"### {cat['title']}（未触发分层，直接给条目｜"
-                          f"{_level_brief(cat['items'])}）\n"
+            blocks.append(f"### {cat['title']}\n"
                           + "\n\n".join(_render_item(it) for it in cat["items"]))
             covered.extend(cat["items"])
     unrated = sum(1 for it in items if it.get("unrated_reason") == "pending")
