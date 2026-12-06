@@ -167,6 +167,21 @@ reader 和采集层读**同一份 `.env`**：启动时自动加载仓库根目�
 机制细节（投票实测数据、四层配置边界、为什么不用规则）见
 **[docs/triage.md](docs/triage.md)**。
 
+### 正文翻译：逐段对照，点一下才翻
+
+英文长文读不动时，详情页有「翻译」按钮：**原文一段、中文紧跟一段**，不是整篇
+替换、也不是摘要。点下去才翻——正文动辄上百段，自动跑就变成悄悄烧钱。
+
+- 翻完一段就先展示一段，长文不用等整篇；
+- 进度条可**取消**，下次点「续译」只翻剩下的段，已完成的不重复花钱；
+- 按「累计 1200 字符 / 最多 12 段」动态装批，一次请求翻多段；模型漏了某段，
+  只重试那一段，不影响同批其他段；
+- 翻完原地更新正文，不折叠、不丢阅读位置；
+- 与标题翻译共用翻译池预算（默认 ¥0.3/天），默认走免费模型 agnes。
+
+分段口径、跳过规则、失败与重试、全部参数见
+**[docs/translate.md](docs/translate.md#正文翻译逐段对照)**。
+
 ### 日报 + 周报：带引用、数字核对过
 
 日报每天 07:30 汇总上一个 24 小时窗口的 L1–L3，分层压缩成文；每个要点带
@@ -204,7 +219,7 @@ reader 和采集层读**同一份 `.env`**：启动时自动加载仓库根目�
 
 ### 顺带一提
 
-- **标题翻译**：按 feed 开启中英对照，独立预算池，超限只停翻译 →
+- **翻译**：标题按 feed 开启、后台自动中英对照；正文点按钮才逐段对照 →
   [docs/translate.md](docs/translate.md)
 - **系统通知**：L3 点名、日报/周报完成与失败直达页面（mac / win 都有后端）→
   [docs/notifications.md](docs/notifications.md)
@@ -300,7 +315,7 @@ Linux 理论可跑（Python + Docker + SQLite）但未验证。
 | 部署 / 运行 / 排错 | [docs/deploy.md](docs/deploy.md)                                |
 | 分级机制细节       | [docs/triage.md](docs/triage.md)                                |
 | 知识库完整流程     | [docs/wiki.md](docs/wiki.md)                                    |
-| 标题翻译           | [docs/translate.md](docs/translate.md)                          |
+| 翻译（标题 / 正文） | [docs/translate.md](docs/translate.md)                          |
 | 系统通知           | [docs/notifications.md](docs/notifications.md)                  |
 | 独立运维脚本       | [scripts/README.md](scripts/README.md)                          |
 | 参与方式 / 报漏洞  | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |
