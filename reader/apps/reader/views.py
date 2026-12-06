@@ -13,6 +13,7 @@ from django.views.decorators.http import require_POST
 from core import clicktrack, httpkit, promptspec
 from core import refreshjob
 from core import translate as translate_core
+from core import titlestrategy as titlestrategy_core
 from core import triage as triage_core
 from core import readergroups as rgroups
 from core import treeorder
@@ -106,6 +107,17 @@ def _filters(request) -> dict:
     return {"sel": sel, "status": status, "q": q, "levels": _levels_arg(request)}
 
 
+def _int_arg(request, *names):
+    for name in names:
+        raw = (request.POST.get(name) or request.GET.get(name) or "").strip()
+        if raw:
+            try:
+                return int(raw)
+            except ValueError:
+                return None
+    return None
+
+
 def _scope(sel: str):
     """`sel` → (范围类型, id)。`group:` 是**虚拟分组**（本地层，见 core/readergroups.py）。"""
     if sel == "starred":
@@ -158,7 +170,8 @@ def _tree():
       侧栏的手动顺序因此不会漏到 summary / 开销那边。
     """
     return treeorder.apply(
-        rgroups.decorate(_annotate_translate(_annotate_cfg(get_datasource().list_tree()))))
+        rgroups.decorate(_annotate_title_strategy(
+            _annotate_translate(_annotate_cfg(get_datasource().list_tree())))))
 
 
 def tree_view():
@@ -181,6 +194,23 @@ def _annotate_translate(tree):
     for cat in tree:
         for f in cat.feeds:
             f.translate = states.get(f.id)
+    return tree
+
+
+def _annotate_title_strategy(tree):
+    """给 feed 挂 `title_strategy` 布尔（是否开了「正文→标题」策略）。
+
+    ★ 与 _annotate_translate 同构，但只需布尔、无需状态字典 —— 纯展示层。
+    ★ 取不到不拖垮树（默认全关）。
+    """
+    try:
+        enabled = titlestrategy_core.enabled_feed_ids()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读取标题策略状态失败：%s", exc)
+        return tree
+    for cat in tree:
+        for f in cat.feeds:
+            f.title_strategy = f.id in enabled
     return tree
 
 
@@ -277,6 +307,11 @@ def _load_entries(filters: dict, tree=None, nocache: bool = False):
             search=filters["q"],
             limit=settings.ENTRY_WINDOW,
         )
+        # ★ 服务端按原始 published_at 排序，但「即将上映」类源把**上映日期（未来）**
+        #   写进了 published_at，导致这些条目被服务端排到最上。数据源层已经把未来
+        #   时间回退成了 created_at（真实抓取时间），但服务端排序顺序已定死，这里
+        #   再按回退后的时间重排一次，才能让「全部文章」真正按内容到手时间排序。
+        entries.sort(key=ds._sort_time, reverse=True)
 
     return _decorate(entries, filters, tree)
 
@@ -305,6 +340,9 @@ def _decorate(entries, filters: dict, tree=None):
     #   源走零成本默认路径，给了入口也是假动作（2026-11-20）。
     cfg_feeds = {f.id for c in tree for f in c.feeds
                  if getattr(f, "has_cfg", False)} if tree else set()
+    # 哪些 feed 开了「标题策略」（正文→标题）。开了的 feed 列表行标题改用摘要。
+    strategy_feeds = {f.id for c in tree for f in c.feeds
+                      if getattr(f, "title_strategy", False)} if tree else set()
 
     now = timezone.now()
     rows = []
@@ -323,6 +361,9 @@ def _decorate(entries, filters: dict, tree=None):
                      "translation": translations.get(e.id),
                      "feed_translate": e.feed_id in translate_feeds,
                      "has_cfg": e.feed_id in cfg_feeds,
+                     "title_strategy": e.feed_id in strategy_feeds,
+                     "strategy_title": (titlestrategy_core.title_for(e)
+                                        if e.feed_id in strategy_feeds else ""),
                      "published": published})
     return rows
 
@@ -694,6 +735,27 @@ def hx_star(request, entry_id):
     else:
         _record_star(entry, starred)      # 只有真正改成 `want` 才记账
     return render(request, "reader/_star.html", {"entry_id": entry_id, "starred": starred})
+
+
+@require_POST
+def title_strategy(request):
+    """开 / 关某个 feed 的「标题策略」（正文 → 纯文本标题）。
+
+    ★ 响应约定与 app.js::postForm 一致：{ok, ...}。
+    ★ 纯本地数据：写 `FeedTitleStrategy`，不碰 Miniflux、不进下游链路。
+    """
+    feed_id = _int_arg(request, "feed", "feed_id")
+    if not feed_id:
+        return JsonResponse({"ok": False, "error": "feed 非法"}, status=400)
+    action = (request.POST.get("action") or "").strip().lower()
+    if action not in ("on", "off"):
+        return JsonResponse({"ok": False, "error": "action 必须是 on / off"}, status=400)
+    try:
+        res = titlestrategy_core.set_enabled(feed_id, action == "on")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("标题策略开关失败 feed=%s：%s", feed_id, exc)
+        return JsonResponse({"ok": False, "error": f"保存失败：{exc}"}, status=500)
+    return JsonResponse(res)
 
 
 def icon(request, feed_id):

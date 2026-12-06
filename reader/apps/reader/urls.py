@@ -19,6 +19,8 @@ urlpatterns = [
     path("hx/refresh", views.hx_refresh, name="hx_refresh"),
     path("hx/refresh/status", views.hx_refresh_status, name="hx_refresh_status"),
     path("hx/star/<int:entry_id>", views.hx_star, name="hx_star"),
+    # feed 级「标题策略」（正文→纯文本标题）开关，feed 右键菜单用
+    path("title-strategy/feed", views.title_strategy, name="title_strategy"),
     path("icon/<int:feed_id>", views.icon, name="icon"),
     # ★ 树的写操作（分类新增/改名、feed 新增、拖动移动）
     path("tree/category/create", treeviews.category_create, name="tree_category_create"),

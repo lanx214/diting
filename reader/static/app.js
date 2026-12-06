@@ -235,6 +235,12 @@
       items.push({ label: trOn ? "关闭标题翻译" : "开启标题翻译",
                    act: trOn ? "tr-off" : "tr-on", scope: scope });
 
+      // ★ 标题策略（feed 级）：正文→纯文本标题。给 title 只写作者名的源
+      //   （如雪球 timeline）用，开启后列表标题直接显示正文摘要。默认关。
+      var tsOn = node.getAttribute("data-title-strategy") === "1";
+      items.push({ label: tsOn ? "关闭正文标题" : "开启正文标题",
+                   act: tsOn ? "ts-off" : "ts-on", scope: scope });
+
       /* ★ 换分组 / 组内排序都只走拖动（2026-11-30 用户拍板）：右键不再给
          「移入 / 移出分组」和 feed 层的「恢复默认顺序」—— 拖动已经是同一条
          路，重复入口只是让菜单变长。 */
@@ -486,6 +492,21 @@
         pollTranslate();
       }).catch(function () {
         window.toast("标题翻译设置失败，请重试", 6000);
+      });
+    } else if (item.act === "ts-on" || item.act === "ts-off") {
+      /* ★ 标题策略：纯展示层开关，无后台任务，切换后整页重载即可生效。
+         与翻译不同 —— 不需要回填/轮询，摘要标题是渲染时当场算的。 */
+      postForm("/title-strategy/feed", {
+        feed: item.scope.split(":")[1], action: item.act === "ts-on" ? "on" : "off"
+      }).then(function (r) {
+        if (!r || !r.ok) {
+          window.toast("标题策略设置失败：" + ((r && r.error) || "未知错误"), 6000);
+          return;
+        }
+        window.toast(item.act === "ts-on" ? "已开启正文标题" : "已关闭正文标题", 2500);
+        setTimeout(function () { location.reload(); }, 400);
+      }).catch(function () {
+        window.toast("标题策略设置失败，请重试", 6000);
       });
     } else if (item.act === "tr-re") {
       /* ★ 2026-11-20：改为排队 + 局部刷新。后端仍串行判闸/持锁，前端连点

@@ -396,6 +396,29 @@ class FeedTranslation(models.Model):
         return f"feed:{self.feed_id} translate={'on' if self.enabled else 'off'}"
 
 
+class FeedTitleStrategy(models.Model):
+    """feed 级「标题策略」开关（本地数据，不写 Miniflux）。
+
+    ★ 背景：某些源（如 RSSHub 雪球 timeline）把 title 写成「作者名/转发」，
+      正文塞进 description，导致列表里只剩一排光秃秃的作者名，可读性差。
+      开启后，该 feed 的列表标题改用「正文剥 HTML 后的纯文本摘要」，
+      达到 /xueqiu/user 那种「标题即正文」的体验。
+
+    ★ 默认关闭：没有行 / `enabled=False` 都算关。这是**纯展示层**语义，
+      和 FeedTranslation 一样不写 Miniflux、不进分级/总结/搜索/清洗链路。
+    ★ 为什么不用 A 方案（运行时判定标题是否「无意义」再回退）：开关是
+      feed 级手动开的，人只会对「标题确实没意义」的源打开它，不需要运行时
+      再逐条猜 —— 语义更简单，判据只在一处（用户 2026-12-06 拍板选 B）。
+    """
+
+    feed_id = models.IntegerField(unique=True)
+    enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"feed:{self.feed_id} title_strategy={'on' if self.enabled else 'off'}"
+
+
 class EntryTranslation(models.Model):
     """条目标题译文。一个 entry 只有一行；重译是覆盖，不堆历史。
 

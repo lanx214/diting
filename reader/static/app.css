@@ -462,6 +462,25 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 }
 .entry-row.is-unread .col-title .t-en { font-weight: 400; }
 
+/* 标题策略（正文→纯文本标题）：摘要主行 inline（与 L 徽标同行），
+   原标题灰色小字副行对照 —— 与标题翻译的双语对照同一套视觉语义。 */
+.col-title .t-strategy {
+  display: inline;
+  line-height: 1.45;
+}
+.col-title .t-raw {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-row.is-unread .col-title .t-raw { font-weight: 400; }
+
 .lv {
   display: inline-block;
   font-size: 11px;

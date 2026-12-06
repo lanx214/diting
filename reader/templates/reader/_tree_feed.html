@@ -6,7 +6,8 @@
     data-feed="{{ f.id }}" data-group="{{ f.group_id }}" data-cat="{{ cat.id }}"
     data-cfg="{% if f.has_cfg %}1{% else %}0{% endif %}"
     data-disabled="{% if f.disabled %}1{% else %}0{% endif %}"
-    data-translate="{% if f.translate %}1{% else %}0{% endif %}">
+    data-translate="{% if f.translate %}1{% else %}0{% endif %}"
+    data-title-strategy="{% if f.title_strategy %}1{% else %}0{% endif %}">
   <div class="node-row">
     <span class="spacer"></span>
     <img class="favicon" src="{{ f.icon_url }}" alt="" loading="lazy">

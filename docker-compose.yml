@@ -142,8 +142,8 @@ services:
       # 本项目不附带、也不推荐任何特定的出口方案。
       #
       # 雪球只有 /xueqiu/user_stock/:id 和 /xueqiu/timeline/ 需要 cookie，
-      # /xueqiu/user 不需要，别白配：
-      # - XUEQIU_COOKIES=<用你自己的账号取得的登录 cookie>
+      # /xueqiu/user 不需要，别白配（它靠自动抓 token，现已失效）：
+      - XUEQIU_COOKIES=${XUEQIU_COOKIES}
       #
       # ★ 知乎所有路由都需登录 cookie（反爬 403）：容器不配时 RSSHub 会尝试
       #   用 JSDOM 自动领游客 __zse_ck，但本地环境稳定失败。值来自 .env 的
