@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 import requests
 from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
 
 from core.last_success import last_success
 from core.logkit import fields
@@ -25,6 +26,10 @@ MULTI_PER_SOURCE = int(getattr(settings, "MULTI_FEED_PER_SOURCE", 60) or 60)
 
 # 排序兜底用的"最早时间"（带时区，才能与 Miniflux 返回的 aware datetime 比大小）
 _EPOCH = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+
+# 「即将上映」类源的时间回退阈值：published_at 在未来超过这么久，就判定它是
+# 上映日期而非发布时间，改用 created_at。留 1 天余量挡时区/时钟漂移。
+_FUTURE_GRACE = timedelta(days=1)
 
 
 def _dt(value):
@@ -255,14 +260,25 @@ class MinifluxDataSource(DataSource):
     @staticmethod
     def _to_entry(raw) -> Entry:
         feed = raw.get("feed") or {}
+        published_at = _dt(raw.get("published_at"))
+        created_at = _dt(raw.get("created_at"))
+        # ★ 「即将上映」类源（如 RSSHub maoyan/upcoming）把**上映日期**写进
+        #   published_at（未来），导致这些条目在「全部文章」里按时间排到最上、
+        #   显示成「xx 天后」。真正能反映「这条内容什么时候到我手里」的是
+        #   created_at（Miniflux 抓取入库时间），上映日期点进去看正文就知道。
+        #   这里对未来时间戳做回退：published_at 在未来超过一天（留余量挡时区/
+        #   时钟漂移）就用 created_at 顶替 —— 不硬编码 feed 名单，自适应。
+        if published_at and created_at and \
+                published_at > timezone.now() + _FUTURE_GRACE:
+            published_at = created_at
         return Entry(
             id=int(raw["id"]),
             feed_id=int(raw.get("feed_id") or feed.get("id") or 0),
             feed_title=feed.get("title") or "",
             title=raw.get("title") or "(无标题)",
             url=raw.get("url") or "",
-            published_at=_dt(raw.get("published_at")),
-            created_at=_dt(raw.get("created_at")),
+            published_at=published_at,
+            created_at=created_at,
             status=raw.get("status") or "unread",
             starred=bool(raw.get("starred")),
             author=raw.get("author") or "",
