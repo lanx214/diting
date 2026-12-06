@@ -126,6 +126,20 @@ def start():
     log.info("已注册标题翻译：每 %s 秒扫描（首跳错开 %s 秒避让 triage；已开启 %s 个源，池预算 ¥%s）",
              settings.TRANSLATE_TICK_SEC, offset, _translate_count(),
              settings.TRANSLATE_BUDGET_CNY)
+
+    # ★ 正文翻译的失败重试（2026-12-06 补）：此前 next_try_at 只写不读，
+    #   失败后必须用户再点按钮才会重翻，与「失败必然重试」的约定不符。
+    #   正文不在 feed 扫描链路上，单独注册一个短周期 tick 扫到期失败项。
+    from core import bodytranslate
+
+    _scheduler.add_job(
+        _safe(bodytranslate.retry_tick, "bodytranslate_retry"),
+        trigger="interval", seconds=settings.BODY_TRANSLATE_RETRY_TICK_SEC,
+        id="bodytranslate_retry", replace_existing=True,
+    )
+    log.info("已注册正文翻译重试：每 %s 秒扫描到期失败项（每轮最多 %s 篇）",
+             settings.BODY_TRANSLATE_RETRY_TICK_SEC,
+             settings.BODY_TRANSLATE_RETRY_BATCH)
     _register_summary(CronTrigger)
     _register_weekly(CronTrigger)
     _scheduler.start()

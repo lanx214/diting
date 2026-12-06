@@ -13,6 +13,7 @@ from django.views.decorators.http import require_POST
 from core import clicktrack, httpkit, promptspec
 from core import refreshjob
 from core import translate as translate_core
+from core import bodytranslate
 from core import titlestrategy as titlestrategy_core
 from core import triage as triage_core
 from core import readergroups as rgroups
@@ -517,6 +518,7 @@ def hx_entry_detail(request, entry_id):
         return HttpResponseBadRequest(f"条目不存在：{exc}")
     if entry is None:
         return HttpResponseBadRequest("条目不存在")
+    was_unread = bool(entry.unread)
     if entry.unread:
         try:
             ds.mark_read([entry.id])
@@ -524,10 +526,26 @@ def hx_entry_detail(request, entry_id):
         except Exception as exc:  # 写回失败也要能看内容
             log.warning("mark_read 失败 entry=%s: %s", entry_id, exc)
 
-    ctx = _tree_context(request, _filters(request))
+    # ★ refresh=1：原地重渲染（翻译完成 / 取消后刷新正文），**不刷树**。
+    #   树那条 OOB 只用于「展开即标已读 → 未读数要变」，而这条早就读过了；
+    #   为它重算一遍全站统计是纯浪费（实测同一条片段 117KB → 5.5KB）。前端拿到
+    #   纯正文片段直接 innerHTML 替换，展开态和滚动位置都由前端自己守
+    #   （见 app.js bodyTransReload）。
+    #   ★ 例外：这次真的把未读标成已读时，未读数变了，树必须刷。
+    refresh = (request.GET.get("refresh") == "1") and not was_unread
+    ctx = {} if refresh else _tree_context(request, _filters(request))
+    ctx["oob_tree"] = not refresh
     ctx["entry"] = entry
     # 只有该 feed 开着翻译才展示；关闭后详情标题也回原文
     ctx["translation"] = translate_core.translation_for_entry(entry.id, entry.feed_id)
+    # ★ 正文翻译（逐片对照）：gating 与标题同源（feed 开了翻译才显示按钮）；
+    #   译文层数据与原文 HTML 分开注入，原文层不动、划线锚点零污染。
+    ctx["body_can_translate"] = bodytranslate.feed_has_translation(entry.feed_id)
+    ctx["body_pairs"] = (bodytranslate.pairs_for_entry(entry.id, entry.content or "")
+                         if ctx["body_can_translate"] else [])
+    # ★ 未翻完的半成品（取消/中断/失败）→ 按钮提示「续翻剩余」，点击走续翻而非纯切换显隐
+    ctx["body_trans_partial"] = bool(ctx["body_can_translate"] and
+                                     bodytranslate.is_partial(entry.id, entry.content or ""))
     # ★ 「知识库里讲这个的页」（2026-11-16 晚）：本地判据、零模型、只读。
     #   放在 `annotate_html` **之前**——那一步会把 `<mark>` 塞进正文，虽然剥标签
     #   后不影响判断，但让判据吃原始文本更干净（也不会受划线位置影响）。
@@ -552,6 +570,15 @@ def hx_entry_detail(request, entry_id):
     except Exception as exc:  # noqa: BLE001
         log.warning("读取划线/批注失败 entry=%s: %s", entry_id, exc)
         ctx["marks"] = {"highlights": [], "annotations": [], "err": ""}
+    # ★ 逐片对照：译文插到对应原文块后（真正"在一起"）。放在 annotate 之后，
+    #   回填流此时只有原文；markrender._stream 另跳过 data-trans 做双保险。
+    #   失败不拖垮正文（译文是增值）：还原为已回填高亮的原文即可。
+    if ctx.get("body_can_translate"):
+        try:
+            ctx["entry"].content = bodytranslate.interleave_into_html(
+                ctx["entry"].content, entry.id, entry.content or "", enabled=True)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("正文译文穿插失败 entry=%s: %s", entry_id, exc)
     return render(request, "reader/_entry_detail.html", ctx)
 
 

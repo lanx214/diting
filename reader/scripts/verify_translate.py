@@ -98,8 +98,8 @@ check("每个 kind 都归属某个池（新 kind 不会漏记账）",
       {k for k, _ in LlmUsage.KINDS} <= pooled_kinds)
 check("池之间不重叠", sum(len(v) for v in cr.POOL_KINDS.values()) == len(pooled_kinds))
 check("ALL_POOLS 与 POOL_KINDS 同源", set(cr.ALL_POOLS) == set(cr.POOL_KINDS))
-check("translate 池只归 translate_title",
-      cr.POOL_KINDS[cr.POOL_TRANSLATE] == ("translate_title",))
+check("translate 池含标题与正文翻译（共池观察）",
+      set(cr.POOL_KINDS[cr.POOL_TRANSLATE]) == {"translate_title", "translate_body"})
 check("预算键存在", cr.BUDGET_KEY_TRANSLATE == "translate_budget_cny")
 check("全表口径 = 各池之和",
       abs(cr.budget_cny() - sum(cr.pool_budget_cny(p) for p in cr.ALL_POOLS)) < 1e-9)

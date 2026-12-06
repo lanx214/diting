@@ -2331,6 +2331,34 @@
     return (s || "").replace(/\s+/g, " ");
   }
 
+  /* 遍历容器内「非译文」文本，累加到指定位置为止的字符数。
+     ★ 译文块（data-trans）插在原文段落之间，但划线锚点只认原文 —— 后端
+       markrender._stream 跳过 data-trans，这里必须用同一口径（TreeWalker 跳过
+       data-trans 子树），否则 offset 会把译文算进去、所有高亮错位。
+     stopNode/stopOffset：到这个文本节点/偏移就停（选区起点/终点）。
+     返回 null 表示 stopNode 不在容器内或不可达。 */
+  function marksTextBefore(body, stopNode, stopOffset, wantAll) {
+    var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        /* 跳过 data-trans 子树里的所有文本节点 */
+        var p = n.parentElement;
+        while (p && p !== body) {
+          if (p.hasAttribute && p.hasAttribute("data-trans")) return NodeFilter.FILTER_REJECT;
+          p = p.parentElement;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var total = "", n;
+    while ((n = walker.nextNode())) {
+      if (!wantAll && n === stopNode) {
+        return marksNorm(total + n.textContent.slice(0, stopOffset));
+      }
+      total += n.textContent;
+    }
+    return wantAll ? marksNorm(total) : null;
+  }
+
   function marksAnchor() {
     /* 从当前选区生成文本锚点 {text, prefix, suffix, offset, nth}
        ★ 不再是「text + 前后 16 字」。正文里同一句话出现两次时，仅靠文字指纹
@@ -2349,19 +2377,19 @@
     var body = (ctx && ctx.el) ? ctx.el : null;
     if (body && body.contains(range.startContainer) && body.contains(range.endContainer)) {
       try {
-        /* before：正文开头 → 选区起点 的全部文字（Range.toString 会把跨标签的
-           文本按文档序拼起来，正是后端 plain 流的同一顺序） */
-        var pre = document.createRange();
-        pre.selectNodeContents(body);
-        pre.setEnd(range.startContainer, range.startOffset);
-        var before = marksNorm(pre.toString());
+        /* before：正文开头 → 选区起点 的全部文字。
+           ★ 用 TreeWalker 而非 Range.toString：后者会把 data-trans 译文块的
+             文本也算进去（user-select:none 挡不住 Range），导致 offset 漂移。 */
+        var before = marksTextBefore(body, range.startContainer, range.startOffset, false);
+        if (before === null) throw new Error("选区起点不在原文文本流");
         offset = before.length;
         prefix = before.slice(-MARKS_PREFIX_LEN);
 
-        var post = document.createRange();
-        post.selectNodeContents(body);
-        post.setStart(range.endContainer, range.endOffset);
-        suffix = marksNorm(post.toString()).slice(0, MARKS_PREFIX_LEN);
+        /* after：选区终点 → 正文结尾（同样排除译文块） */
+        var allText = marksTextBefore(body, null, 0, true);
+        var uptoEnd = marksTextBefore(body, range.endContainer, range.endOffset, false);
+        suffix = (uptoEnd === null ? "" : allText.slice(uptoEnd.length))
+          .slice(0, MARKS_PREFIX_LEN);
 
         /* nth：同一段文字在 before 里出现过几次（允许重叠计数，与后端一致） */
         var n = 0, from = 0;
@@ -3019,6 +3047,387 @@
       ta.value = chip.getAttribute("data-wc-ask") || chip.textContent;
       wcSubmit(form, ta);
     }
+  });
+
+  /* ---------------- 正文翻译（逐片对照） ----------------
+     ★ 译文层是 .detail-content 的兄弟节点，不进划线锚点上下文（零污染）。
+       有缓存时首屏已预渲染且展开（服务端模板控制）；点按钮只做显示/隐藏切换。
+       无缓存时点按钮 → 触发后台翻译 → 轮询进度 → 拉对照数据填充 → 展开。
+       译文成功即固化，不做"主动重译"；失败由后端退避重试，前端如实报错。 */
+  var bodyTransPoll = null;      // { timer, entryId }；一次只读一篇，单槽足够
+
+  function bodyTransStopPoll() {
+    if (bodyTransPoll) { clearInterval(bodyTransPoll.timer); bodyTransPoll = null; }
+  }
+
+  /* 译文块由后端穿插进正文（data-trans），这里只负责：
+     · 显隐切换（body.detail-trans-on 控制 .trans-inline 的 display）；
+     · 触发翻译 → 轮询 → 完成后重新拉详情片段（服务端 interleave，定位只有一份）。 */
+  /* 译文块默认显示（有缓存 = 首屏就穿插好 = 自动展示）；按钮切换 off class。
+     ★ 用 off 而非 on：避免"无缓存时新翻译完 reload 后按钮状态与 class 不一致"。 */
+  function bodyTransSetOn(on) {
+    document.body.classList.toggle("detail-trans-off", !on);
+    document.querySelectorAll("[data-body-trans-trigger]").forEach(function (b) {
+      b.setAttribute("aria-expanded", on ? "true" : "false");
+      b.classList.toggle("is-on", !!on);
+    });
+  }
+  function bodyTransHasInline() {
+    return document.querySelector(".detail-content .trans-inline") !== null;
+  }
+  /* 只改进度文案，不动取消按钮（别用 prog.textContent 会把按钮吃掉） */
+  function bodyTransProgressText(entryId, text) {
+    var prog = document.getElementById("detail-trans-progress-" + entryId);
+    if (!prog) return;
+    var label = prog.querySelector(".detail-trans-text");
+    if (label) label.textContent = text;
+    else prog.textContent = text;
+    prog.hidden = false;
+  }
+  /* 取消已发出、后台还在当前批里收尾 → 按钮置灰，别让用户反复点（反复点会反复
+     reload，进度条来回闪） */
+  function bodyTransCancelLock(entryId, on) {
+    var prog = document.getElementById("detail-trans-progress-" + entryId);
+    if (!prog) return;
+    var b = prog.querySelector("[data-body-trans-cancel]");
+    if (b) b.disabled = !!on;
+  }
+
+  /* ---------------- 正文原地重渲染：守住展开态与阅读位置 ----------------
+     翻译完成 / 取消后用服务端重算的片段刷新正文（译文要按原文块穿插，只有服务端
+     知道块区间），但**不能**走 htmx 的点击链路 —— 那条链路的「手风琴」钩子
+     （htmx:beforeRequest：entry-detail 已展开 → 收起 + preventDefault）会把
+     "刷新"变成"收起"，正文直接消失，读者还得自己找回来重点一次
+     （2026-12-06 实测）。
+
+     所以这里自己 fetch `?refresh=1`：后端跳过树上下文、只回详情片段；
+     前端只替换 #detail-<id> 的 innerHTML，展开态天然保持，再用「纯文本字符
+     偏移」把视口顶部正在读的那句话放回原处（译文后插会把它往下顶）。 */
+  function bodyTransScroller(detail) {
+    var list = detail.closest("#entry-list");
+    if (list) return list;
+    return document.scrollingElement || document.documentElement;
+  }
+
+  /* 纯文本流里跳过译文块：锚点必须在「原文文本」上，译文是后插的、长度会变 */
+  function bodyTransInTrans(node) {
+    var p = node.parentNode;
+    while (p && p.nodeType === 1) {
+      if (p.hasAttribute("data-trans")) return true;
+      p = p.parentNode;
+    }
+    return false;
+  }
+
+  function bodyTransWalk(root) {
+    return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        return bodyTransInTrans(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+  }
+
+  /* (node, offset) → 原文纯文本里的字符偏移；找不到返回 -1 */
+  function bodyTransPlainOffset(root, node, offset) {
+    var walker = bodyTransWalk(root), total = 0, cur;
+    while ((cur = walker.nextNode())) {
+      if (cur === node) return total + offset;
+      total += cur.nodeValue.length;
+    }
+    return -1;
+  }
+
+  /* 原文纯文本偏移 → (node, offset)；越界返回 null */
+  function bodyTransNodeAt(root, want) {
+    var walker = bodyTransWalk(root), total = 0, cur;
+    while ((cur = walker.nextNode())) {
+      var len = cur.nodeValue.length;
+      if (want <= total + len) return { node: cur, offset: want - total };
+      total += len;
+    }
+    return null;
+  }
+
+  function bodyTransCaretAt(x, y) {
+    if (document.caretRangeFromPoint) {
+      var r = document.caretRangeFromPoint(x, y);
+      return r ? { node: r.startContainer, offset: r.startOffset } : null;
+    }
+    if (document.caretPositionFromPoint) {
+      var p = document.caretPositionFromPoint(x, y);
+      return p ? { node: p.offsetNode, offset: p.offset } : null;
+    }
+    return null;
+  }
+
+  /* 记录锚点：{ offset: 原文纯文本偏移, delta: 该位置距滚动容器顶多少 px } */
+  function bodyTransReadingAnchor(detail) {
+    var content = detail.querySelector(".detail-content");
+    if (!content) return null;
+    var scroller = bodyTransScroller(detail);
+    var scrolling = scroller === document.scrollingElement;
+    var boxTop = scrolling ? 0 : scroller.getBoundingClientRect().top;
+    var rect = content.getBoundingClientRect();
+    var x = rect.left + Math.min(28, Math.max(8, rect.width / 2));
+    var y = Math.max(rect.top, boxTop) + 2;
+    if (y > rect.bottom) return null;              /* 正文不在视口里，不锚 */
+    /* 取点可能正落在译文行上（译文也是正文里的一段文字），往下挪几像素再试 */
+    for (var dy = 0; dy <= 48; dy += 8) {
+      var hit = bodyTransCaretAt(x, y + dy);
+      if (!hit || !hit.node || hit.node.nodeType !== 3) continue;
+      if (bodyTransInTrans(hit.node)) continue;
+      var off = bodyTransPlainOffset(content, hit.node, hit.offset);
+      if (off < 0) continue;
+      var range = document.createRange();
+      range.setStart(hit.node, hit.offset);
+      range.collapse(true);
+      return { offset: off, delta: range.getBoundingClientRect().top - boxTop };
+    }
+    return null;
+  }
+
+  /* 重渲染后把锚点那句话拉回原来的视口位置 */
+  function bodyTransRestoreAnchor(detail, anchor) {
+    if (!anchor) return;
+    var content = detail.querySelector(".detail-content");
+    if (!content) return;
+    var hit = bodyTransNodeAt(content, anchor.offset);
+    if (!hit) return;
+    var scroller = bodyTransScroller(detail);
+    var boxTop = scroller === document.scrollingElement
+      ? 0 : scroller.getBoundingClientRect().top;
+    var range = document.createRange();
+    range.setStart(hit.node, hit.offset);
+    range.collapse(true);
+    var delta = range.getBoundingClientRect().top - (boxTop + anchor.delta);
+    if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
+  }
+
+  function bodyTransReload(entryId) {
+    /* ★ 目标是列表行里的详情容器 #detail-<id>，且只换 innerHTML —— 这就是
+       点开文章时 hx-target/hx-swap 的那条路径，片段里没有 .entry-detail 外壳。
+       踩过的坑（2026-12-06）：
+       ① 不能用 [id^='detail-']——进度条 id 是 detail-trans-progress-<id>，同样吃这个
+          前缀，一旦容器没了就会选中进度条；
+       ② 不能用 outerHTML——会把 #detail-<id> 连同 .entry-detail 外壳整个换掉，
+          正文贴左不缩进、✕ 收起失效；
+       ③ 不能用 htmx.ajax——会命中手风琴钩子，把刷新变成收起（见函数头注释）。 */
+    var target = document.getElementById("detail-" + entryId) ||
+      document.querySelector(".entry-detail");
+    if (!target) return;
+    var anchor = bodyTransReadingAnchor(target);
+    fetch("/hx/entry/" + encodeURIComponent(entryId) + "?refresh=1", {
+      method: "POST",
+      headers: {
+        "X-CSRFToken": getCookie("csrftoken"),
+        "X-Requested-With": "XMLHttpRequest"
+      }
+    }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text();
+    }).then(function (html) {
+      if (!html) return;
+      target.innerHTML = html;          /* 展开态（hidden=false）保持不变 */
+      /* 片段里有 hx-* 的组件（问AI / 点赞等），直接 innerHTML 不会自动绑定，
+         必须显式 process，否则刷新后按钮点下去没反应（静默失效最难查）。 */
+      if (window.htmx && typeof window.htmx.process === "function") {
+        window.htmx.process(target);
+      }
+      bodyTransRestoreAnchor(target, anchor);
+    }).catch(function () { /* 拉不到就维持现状：本地已有译文，别倒退成空白 */ });
+  }
+
+  function bodyTransStartPoll(btn, entryId) {
+    bodyTransStopPoll();
+    var started = Date.now();
+    var prog = document.getElementById("detail-trans-progress-" + entryId);
+    var content = document.getElementById("article-body-entry-" + entryId);
+    var state = { timer: null, entryId: entryId, lastDone: -1 };
+    bodyTransPoll = state;
+    /* 拉已翻完的部分，就地替换正文（翻一段展示一段，不整页刷新、不动滚动位置） */
+    function fetchPartial() {
+      fetch("/translate/body/partial?entry_id=" + encodeURIComponent(entryId))
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (bodyTransPoll !== state) return;
+          if (!res.ok || !res.html) return;
+          if (content) content.innerHTML = res.html;
+          bodyTransSetOn(true);
+        })
+        .catch(function () { /* 增量失败静默：主轮询兜底 */ });
+    }
+    var poll = function () {
+      fetch("/translate/body/status?entry_id=" + encodeURIComponent(entryId))
+        .then(function (r) { return r.json(); })
+        .then(function (st) {
+          if (bodyTransPoll !== state) return;   /* 文章切走了，停 */
+          if (st.phase === "translate" && st.running) {
+            /* 已点取消、后台还在当前批里收尾（可能要等这次 LLM 返回）：
+               文案改「正在取消…」，不再显示「翻译中」让人以为没点成功 */
+            if (st.canceled) {
+              bodyTransProgressText(entryId,
+                "正在取消…（已完成 " + (st.done || 0) + "/" + (st.total || "?") + " 段）");
+              bodyTransCancelLock(entryId, true);
+              return;
+            }
+            bodyTransProgressText(entryId,
+              "翻译中… " + (st.done || 0) + "/" + (st.total || "?") + " 段");
+            bodyTransCancelLock(entryId, false);
+            /* 有新段翻完 → 就地补上译文 */
+            if ((st.done || 0) > state.lastDone) {
+              state.lastDone = st.done || 0;
+              fetchPartial();
+            }
+            return;
+          }
+          bodyTransStopPoll();
+          btn.classList.remove("is-busy");
+          if (prog) prog.hidden = true;
+          if (st.phase === "done" || st.phase === "cached") {
+            bodyTransReload(entryId);
+            setTimeout(function () {
+              bodyTransSetOn(true);
+              window.toast("正文翻译完成，已逐段对照", 2500);
+            }, 400);
+            return;
+          }
+          if (st.phase === "canceled") {
+            /* 用户取消：已完成段保留、进度条收起，提示下次点翻译可续翻 */
+            bodyTransReload(entryId);
+            setTimeout(function () {
+              window.toast(st.error || "已取消翻译，下次点翻译续翻剩余", 3500);
+            }, 400);
+            return;
+          }
+          /* 失败/未完成：已翻好的段落要留在页面上（现在 failed 也渲染半成品），
+             顺手 reload 一次让按钮变成「续译」——下次点它是立即重试，不用等
+             后台的 5 分钟退避。 */
+          bodyTransReload(entryId);
+          window.toast((st.error ? ("翻译失败：" + shortErr(st.error))
+                                 : "翻译未完成") + "（点「翻译/续译」可立即重试）", 5000);
+        })
+        .catch(function () {
+          if (bodyTransPoll !== state) return;
+          if (Date.now() - started < 10 * 60 * 1000) return;
+          bodyTransStopPoll();
+          btn.classList.remove("is-busy");
+          window.toast("翻译状态获取失败，请刷新页面查看结果", 5000);
+        });
+    };
+    state.timer = setInterval(poll, 1500);
+  }
+
+  /* 刷新/重新打开后，恢复「还在翻译中」的进度条 + 轮询。
+     ★ 后台翻译是服务端线程，页面刷新不影响它继续跑；但前端轮询状态是内存里的，
+       刷新后进度条（服务端渲染默认 hidden）就断了。这里在详情片段落地后主动
+       查一次 status：若还在翻 → 显示进度 + 续上轮询；已翻完的部分也会被拉出来。 */
+  function bodyTransResumeIfRunning() {
+    var btn = document.querySelector("[data-body-trans-trigger]");
+    if (!btn) return;
+    var entryId = btn.getAttribute("data-entry-id");
+    if (!entryId) return;
+    /* 状态为准：running → 续进度+轮询；done/失败/未开始 → 不动。
+       注意不能拿「正文里有没有译文块」判断——部分翻译时译文块已穿插、
+       但后台还在翻，那样会把进行中的进度条漏掉。 */
+    fetch("/translate/body/status?entry_id=" + encodeURIComponent(entryId))
+      .then(function (r) { return r.json(); })
+      .then(function (st) {
+        if (st.phase === "translate" && st.running) {
+          btn.classList.add("is-busy");
+          bodyTransStartPoll(btn, entryId);
+          /* 立刻补一次进度文案，别等 1.5s 后的首轮 poll */
+          bodyTransProgressText(entryId, st.canceled
+            ? "正在取消…（已完成 " + (st.done || 0) + "/" + (st.total || "?") + " 段）"
+            : "翻译中… " + (st.done || 0) + "/" + (st.total || "?") + " 段");
+          if (st.canceled) bodyTransCancelLock(entryId, true);
+        }
+      })
+      .catch(function () { /* 状态查不到就算了，点按钮还能重来 */ });
+  }
+
+  /* 详情片段落地后：若该条目仍在后台翻译，恢复进度条 + 轮询（刷新/切走再回来都不丢） */
+  document.body.addEventListener("htmx:afterSettle", function (e) {
+    var tgt = e.target;
+    if (!tgt || !tgt.querySelector) return;
+    if (tgt.querySelector("[data-body-trans-trigger]")) {
+      bodyTransResumeIfRunning();
+    }
+  });
+
+  /* 取消翻译：后台在段/批边界优雅退出，已完成段保留、下次点「续译」接着翻。
+     ★ 这里只「发取消 + 改文案」，不做 reload —— 收尾由轮询统一处理（看到
+       phase=canceled 才 reload 一次）。否则连点几次取消、每次各 reload 一遍，
+       页面会连着重载、进度条来回闪。 */
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.closest) return;
+    var cancelBtn = e.target.closest("[data-body-trans-cancel]");
+    if (!cancelBtn) return;
+    e.preventDefault();
+    if (cancelBtn.disabled) return;        /* 已经点过，等后台收尾 */
+    var prog = cancelBtn.closest("[data-body-trans-progress]");
+    var entryId = prog ? prog.getAttribute("data-entry-id") : null;
+    if (!entryId) return;
+    cancelBtn.disabled = true;
+    var label = prog ? prog.querySelector(".detail-trans-text") : null;
+    if (label) label.textContent = "正在取消…";
+    postForm("/translate/body/cancel", { entry_id: entryId })
+      .then(function (r) {
+        if (!r.ok) {
+          window.toast(r.error || "取消失败，请重试", 3000);
+          cancelBtn.disabled = false;
+          return;
+        }
+        if (r.canceled) {
+          /* 后台还在当前批里（这次 LLM 请求可能要跑一会儿）→ 保持轮询，
+             文案停在「正在取消…」，等 phase=canceled 由 poll 收尾 */
+          window.toast(r.detail || "正在取消…已完成的段落会保留", 2500);
+          return;
+        }
+        /* 本来就没在跑（已结束/已取消）→ 状态已经落定，收起进度条就好 */
+        bodyTransStopPoll();
+        if (prog) prog.hidden = true;
+        var btn = document.querySelector("[data-body-trans-trigger]");
+        if (btn) btn.classList.remove("is-busy");
+        window.toast(r.detail || "当前没有进行中的翻译", 2500);
+      })
+      .catch(function () {
+        cancelBtn.disabled = false;
+        if (label) label.textContent = "翻译中…";
+        window.toast("取消请求失败，请重试", 3000);
+      });
+  });
+
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.closest) return;
+    var btn = e.target.closest("[data-body-trans-trigger]");
+    if (!btn) return;
+    e.preventDefault();
+    var entryId = btn.getAttribute("data-entry-id");
+    var isPartial = btn.getAttribute("data-partial") === "1";
+
+    /* 半成品（取消/中断）→ 点「续译」走后台续翻，不是纯切换显隐
+       （此时正文里已有部分译文块，不能被 bodyTransHasInline 挡回去） */
+    if (!isPartial && bodyTransHasInline()) {
+      bodyTransSetOn(document.body.classList.contains("detail-trans-off"));
+      bodyTransStopPoll();
+      return;
+    }
+    /* 无译文块 / 续翻 → 触发后台翻译（trigger 会跳过已完成段） */
+    btn.classList.add("is-busy");
+    postForm("/translate/body", { entry_id: entryId })
+      .then(function (r) {
+        btn.classList.remove("is-busy");
+        if (!r.ok) { window.toast(r.error || "翻译失败", 4000); return; }
+        if (r.nothing) { window.toast(r.detail || "正文无需翻译", 3000); return; }
+        if (r.cached || r.started) {
+          btn.classList.add("is-busy");
+          bodyTransStartPoll(btn, entryId);   /* cached 也走一次 reload，拿到穿插片段 */
+        }
+      })
+      .catch(function () {
+        btn.classList.remove("is-busy");
+        window.toast("翻译请求失败，请重试", 4000);
+      });
   });
 
   /* 片段加载完成 → 若这次是「首次打开」，判断要不要自动总结 */

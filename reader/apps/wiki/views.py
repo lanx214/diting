@@ -2000,6 +2000,16 @@ def _render_body(source_type: str, source_id: str):
         return None
     try:
         inner = marks.annotate_html(blk["html"], data, undisplayed)
+        # ★ 逐片对照：文章正文若开了翻译且已缓存译文，划线 OOB 刷新时也要把译文
+        #   穿插进来，否则用户一划线译文就消失。放在 annotate 之后（回填流只有原文）。
+        if source_type == "entry" and str(source_id).isdigit():
+            try:
+                from core import bodytranslate
+                if bodytranslate.feed_has_translation_for_entry(int(source_id)):
+                    inner = bodytranslate.interleave_into_html(
+                        inner, int(source_id), blk["html"], enabled=True)
+            except Exception as exc:  # noqa: BLE001  译文是增值，失败就用纯原文
+                log.warning("marks 正文译文穿插失败 %s/%s: %s", source_type, source_id, exc)
         return ('<%s class="%s" id="%s" hx-swap-oob="true">%s</%s>' % (
             tag, cls, oid, inner, tag), undisplayed)
     except Exception as exc:  # noqa: BLE001  取不到正文就只刷新列表，不拖垮整个动作

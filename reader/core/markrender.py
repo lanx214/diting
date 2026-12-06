@@ -85,15 +85,33 @@ def _text_nodes(html_str: str):
 
     为什么不用 BeautifulSoup：这里**只有**「在文本里找一段、包一层」这一个需求，
     引一个解析库是纯技术债。用正则把标签和文本切开来遍历，足够且可控。
+
+    ★ 跳过译文块（2026-12-06）：正文翻译开启后，`data-trans` 块插在原文段落之间。
+      划线锚点的 offset 是在「只有原文的纯文本流」上算的，回填时必须用同一条流，
+      否则译文一旦插入，后面所有原文标记的 offset 全漂。这里把 `data-trans`
+      子树整体跳过（含其文本），保证回填流 == 翻译前的原文流。
     """
     # 标签 vs 文本：把所有 <...> 当标签。正文是已经渲染过的 HTML（entry.content
     # 来自 Miniflux，或 mdrender 的输出），不会出现裸 `<` 混在文本里的情况。
     pos = 0
+    skip_stack = []            # data-trans 子树：存标签名，闭合时成对弹出
     for m in re.finditer(r"<[^>]*>", html_str):
-        if m.start() > pos:
+        if m.start() > pos and not skip_stack:
             yield pos, m.start()   # 文本区间 [pos, m.start())
+        tag = m.group(0)
+        # 译文块：进入时开始跳，遇到对应的闭合标签结束。译文块内部只有文本，
+        # 不会嵌套另一个 data-trans，但标签可能是 div（块级正文）或 span（裸文本
+        # 正文的行内译文），按标签名配对最稳，别写死 </div>。
+        nm = re.match(r"<\s*(/?)\s*([a-zA-Z][\w:-]*)", tag)
+        if nm:
+            closing, name = bool(nm.group(1)), nm.group(2).lower()
+            if closing:
+                if skip_stack and skip_stack[-1] == name:
+                    skip_stack.pop()
+            elif not tag.endswith("/>") and re.search(r"\bdata-trans\b", tag, re.I):
+                skip_stack.append(name)
         pos = m.end()
-    if pos < len(html_str):
+    if pos < len(html_str) and not skip_stack:
         yield pos, len(html_str)
 
 

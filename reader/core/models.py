@@ -191,6 +191,10 @@ class LlmUsage(models.Model):
         ("summary_global", "总结·全局汇总"),
         ("summary_weekly", "总结·周报"),
         ("translate_title", "标题翻译"),
+        # ★ 正文翻译（逐片对照）。与 translate_title 共用「翻译池」，但 kind 分开：
+        #   两者 token 量级差几十倍，账本必须能分得清是谁花的（加 kind 要同步
+        #   costreport.KIND_ORDER 与 app.css 的 .k-<key>）。
+        ("translate_body", "正文翻译"),
         # ★ 知识库（第 5 池）开销。命名对应「环节」而不是「功能按钮」：
         #   chat=文章内对话，extract=对话后抽候选，compile=候选编译成原子页，
         #   lint=守门审计。
@@ -449,6 +453,45 @@ class EntryTranslation(models.Model):
 
     def __str__(self):
         return f"entry:{self.entry_id} {self.status}"
+
+
+class EntryBodyTranslation(models.Model):
+    """正文译文（逐片对照，轮换缓存）。一篇 entry 一行。
+
+    ★ 与 EntryTranslation（标题）分开：正文是 to_plain() 后的纯文本按片翻译，
+      译文按片号有序存进 `chunks_json`，原文 HTML 不动、译文是独立展示层。
+    ★ 成功（done）= 固化，不再重复花钱；不做"用户主动重译"入口（避免译文漂移
+      导致划线/批注的上下文变化）。但两种失效必须能重翻：
+        · failed：调用失败 → 退避后自动重试；
+        · stale：Miniflux 正文变了（source_hash 不等）→ 自动重译，保证译文与原文对齐。
+    ★ 不存 pending：进程崩了下一轮会凭"没行 / failed"自然重来，不留脏状态。
+    """
+
+    STATUS = (("done", "完成"), ("failed", "失败"), ("stale", "原文已变"),
+              ("partial", "翻译中（部分完成）"))
+
+    entry_id = models.BigIntegerField(unique=True)
+    feed_id = models.IntegerField(db_index=True)
+    # entry.content 的 sha256：幂等依据，正文变了旧译文失效（stale → 重译）
+    source_hash = models.CharField(max_length=64, blank=True, default="")
+    # 分片译文：[{"id":0,"zh":"…"}, {"id":1,"zh":"…"}, …]，按 id 升序
+    chunks_json = models.TextField(blank=True, default="")
+    # 缓存的切片数（= 原文切了几片）；渲染对照时据此对齐，也用于发现"翻了一半"
+    chunk_count = models.IntegerField(default=0)
+    status = models.CharField(max_length=12, choices=STATUS, default="done")
+    model = models.CharField(max_length=64, blank=True, default="")
+    prompt_version = models.IntegerField(default=1)
+    attempts = models.IntegerField(default=0)
+    next_try_at = models.DateTimeField(null=True, blank=True)
+    translated_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=200, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["feed_id", "status"])]
+
+    def __str__(self):
+        return f"entry:{self.entry_id} body {self.status}"
 
 
 class EntryFullFetch(models.Model):
