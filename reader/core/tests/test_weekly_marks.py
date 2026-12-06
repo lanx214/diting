@@ -225,7 +225,7 @@ class StarBriefTest(TestCase):
 
     def test_new_headline_is_matched(self):
         """改标题后摘要行仍要插得进去（正则要认「划线/批注」）。"""
-        body = "## 五、star、划线、批注里的线索\n\n正文第一句\n"
+        body = "## 四、star、划线、批注里的线索\n\n正文第一句\n"
         out = weekly.insert_star_brief(body, "摘要行")
         self.assertIn("摘要行\n\n正文第一句", out)
 
