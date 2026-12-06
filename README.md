@@ -109,6 +109,12 @@ python manage.py runserver 127.0.0.1:8099
 reader 和采集层读**同一份 `.env`**：启动时自动加载仓库根目录的它，采集层的凭据
 就在里面——不需要单独配连接信息或 API token。
 
+> **已经装过、只是更新到新版本？** 上面的命令不是「只跑一次」的：拉了新代码要重新
+> `pip install -r requirements.txt`（依赖会增删，例如正文翻译引入了 lxml）→
+> `python manage.py migrate`（新表/新字段）→ 重启。漏依赖是
+> `ModuleNotFoundError`、漏迁移是 `no such table`，两种都会在页面上直接报错。
+> 完整步骤与自查见 [docs/deploy.md](docs/deploy.md#1-更新版本拉新代码后必做)。
+
 > ⚠️ reader **没有任何登录鉴权**，上面还是 Django 开发服务器——只监听
 > 127.0.0.1 自用，**不要暴露到公网**。局域网/VPN 访问的注意事项见
 > `.env.example` 开头与 [docs/deploy.md](docs/deploy.md)（对外前必须关 DEBUG、换 SECRET_KEY）。
