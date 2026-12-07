@@ -366,3 +366,151 @@ def apply_marks(html_str: str, marks, undisplayed=None, resolved=None) -> str:
     for start, end, mid, kind, text in reversed(kept):
         out = _apply_mark(out, start, end, mid, kind, text)
     return out
+
+
+# ------------------------------------------------------------------ 译文段锚点
+#
+# ★ 为什么译文必须是另一套坐标系（2026-12-07）：
+#   原文锚点用「全文纯文本偏移」，前提是原文稳定。译文不是：它是后插的、长度随
+#   重翻变化（同一句话可能重译成不同字数），而且分段翻译途中还在补齐。
+#   拿全文偏移锚译文，只要多插/少插一个译文块，后面所有译文划线全部漂。
+#   所以译文锚点用 **(段号 seg, 段内归一化偏移 off)**：段号是写入时固定的 idx
+#   （见 bodytranslate.chunks_for_entry），段内偏移只在本段译文内计算 ——
+#   别的段怎么变都不影响它。
+#
+# ★ 降级语义（方案 A 的代价，明确接受）：译文重翻后本段文字变了，text 就找不到，
+#   这条划线进「未落位」列表（记录不丢、可删可改），而不是错位到别的字上。
+#   这比"整篇漂移"可控得多。
+
+#: data-trans 块的开标签（div 或 span，裸文本正文用行内 span）。
+_TRANS_OPEN = re.compile(r"<(div|span)\b[^>]*\bdata-trans\b[^>]*>", re.I)
+_TRANS_SEG = re.compile(r'\bdata-seg\s*=\s*"(\d+)"')
+
+
+def _find_close(html_str: str, tag: str, start: int):
+    """从 `start` 起找与 `<tag>` 配对的闭合标签，返回 (close_start, close_end)。
+
+    译文块内部只有文本（可能被上一次渲染包了 `<mark>`），不会嵌套同名块；
+    仍按深度配对，避免脏 HTML 里出现同名嵌套时截错位置。
+    """
+    depth = 1
+    for m in _TAG.finditer(html_str, start):
+        closing, name, selfclose = m.group(1) == "/", m.group(2).lower(), m.group(3) == "/"
+        if name != tag:
+            continue
+        if closing:
+            depth -= 1
+            if depth == 0:
+                return m.start(), m.end()
+        elif not selfclose:
+            depth += 1
+    return None
+
+
+def _trans_blocks(html_str: str):
+    """枚举译文块：yield (inner_start, inner_end, close_end, seg)。
+
+    inner_start/inner_end 是**块内 HTML** 的区间（不含开闭标签）。
+    """
+    for m in _TRANS_OPEN.finditer(html_str):
+        tag = m.group(1).lower()
+        seg_m = _TRANS_SEG.search(m.group(0))
+        if not seg_m:
+            continue                    # 旧片段（没有段号）无法锚定译文划线，跳过
+        close = _find_close(html_str, tag, m.end())
+        if close is None:
+            continue
+        yield m.end(), close[0], close[1], int(seg_m.group(1))
+
+
+def _locate_in(plain: str, starts, ends, anchor: dict):
+    """在**一段**文本里定位锚点，返回 (start, end)（相对该段 HTML）或 None。
+
+    与 `_locate` 的区别：不枚举打分上下文，只按 off（段内偏移）取最近的一处。
+    段内重复的概率远低于全文（一段通常就是一句话），且 off 本身就是这个坐标系
+    里的位置先验，足够。
+    """
+    needle = (anchor.get("text") or "").strip()
+    if not needle:
+        return None
+    occ = _occurrences(plain, needle)
+    if not occ:
+        return None
+    off = anchor.get("off")
+    off = int(off) if isinstance(off, (int, float)) else None
+    pick = occ[0]
+    if off is not None:
+        pick = min(occ, key=lambda a: abs(a - off))
+    end = pick + len(needle)
+    if end > len(plain) or end <= pick:
+        return None
+    return starts[pick], ends[end - 1]
+
+
+def annotate_trans_marks(html_str: str, marks, undisplayed=None) -> str:
+    """把锚在译文段上的划线/批注回填到各自的 `data-trans` 块内。
+
+    marks: [{"id", "kind", "anchor", "text"}]，anchor 形如
+      {"target": "trans", "seg": 12, "off": 34, "text": "…", "prefix": …, "suffix": …}
+      （只有 target == "trans" 的会被处理，其余原样忽略 —— 原文锚点走 apply_marks）
+
+    ★ 块内定位失败 / 段号已不存在（译文被重翻或正文换了）→ 进 undisplayed，
+      不报错、不丢记录：底部列表还能看见并删改（与原文锚点的降级语义一致）。
+    ★ 多块从后往前替换：改前面的块会让后面块的下标整体漂。
+    """
+    if not marks or not html_str:
+        return html_str
+    by_seg = {}
+    for mk in marks:
+        anchor = mk.get("anchor")
+        if not isinstance(anchor, dict) or anchor.get("target") != "trans":
+            continue
+        try:
+            seg = int(anchor.get("seg"))
+        except (TypeError, ValueError):
+            if undisplayed is not None:
+                undisplayed.append(mk.get("id"))
+            continue
+        by_seg.setdefault(seg, []).append(mk)
+    if not by_seg:
+        return html_str
+
+    blocks = list(_trans_blocks(html_str))
+    present = set()
+    for inner_start, inner_end, close_end, seg in reversed(blocks):
+        present.add(seg)
+        items = by_seg.get(seg)
+        if not items:
+            continue
+        inner = html_str[inner_start:inner_end]
+        plain, starts, ends = _stream(inner)
+        spans = []
+        for mk in items:
+            hit = _locate_in(plain, starts, ends, mk.get("anchor") or {})
+            if hit is None:
+                if undisplayed is not None:
+                    undisplayed.append(mk.get("id"))
+                continue
+            spans.append((hit[0], hit[1], mk.get("id"),
+                          mk.get("kind") or "highlight", mk.get("text") or ""))
+        # 与 apply_marks 同一口径：重叠只留先出现的那条（后到者进未落位）
+        spans.sort(key=lambda x: (x[0], x[1]))
+        kept = []
+        for sp in spans:
+            if kept and sp[0] < kept[-1][1]:
+                if undisplayed is not None:
+                    undisplayed.append(sp[2])
+                continue
+            kept.append(sp)
+        for start, end, mid, kind, text in reversed(kept):
+            inner = _apply_mark(inner, start, end, mid, kind, text)
+        html_str = html_str[:inner_start] + inner + html_str[inner_end:]
+
+    # 段号不存在（这一段被重翻掉 / 正文已变）→ 全部算未落位
+    for seg, items in by_seg.items():
+        if seg in present:
+            continue
+        for mk in items:
+            if undisplayed is not None:
+                undisplayed.append(mk.get("id"))
+    return html_str

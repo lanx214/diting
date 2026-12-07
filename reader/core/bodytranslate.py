@@ -1153,14 +1153,19 @@ def chunks_for_entry(entry_id, content=None) -> list:
         else:
             return []
         out = []
-        for x in items:
+        for pos, x in enumerate(items):
             if not isinstance(x, dict):
                 continue
             br = x.get("block_range")
             zh = str(x.get("zh") or "")
             if not zh or not (isinstance(br, (list, tuple)) and len(br) == 2):
                 continue            # 未完成段 / 无块区间 → 不渲染
-            out.append({"block_range": [int(br[0]), int(br[1])], "zh": zh})
+            # ★ idx 必须原样带出来（不是用列表下标 pos）：分段翻译中途只完成了部分段时，
+            #   pos 会随着「前面又补完一段」整体前移，而 idx 是写入时就固定的段号。
+            #   译文划线的锚点（段号 + 段内偏移）靠它稳定，否则续翻一次锚点就错位。
+            idx = x.get("idx")
+            idx = int(idx) if isinstance(idx, (int, float)) else pos
+            out.append({"idx": idx, "block_range": [int(br[0]), int(br[1])], "zh": zh})
         return out
     except Exception as exc:  # noqa: BLE001  译文是增值，坏了按"无译文"降级
         log.warning("读取正文译文失败 entry=%s：%s", entry_id, exc)
@@ -1187,7 +1192,9 @@ def pairs_for_entry(entry_id, content) -> list:
             continue                # 块区间越界（正文结构变了）→ 跳过该单元
         src = "\n".join(blocks[i]["text"] for i in range(s, e)
                         if not blocks[i].get("skip"))
-        out.append({"src": src, "zh": c.get("zh") or "",
+        # ★ idx 一并带出：穿插时写进 data-seg，译文划线的锚点靠它定段（见
+        #   interleave_into_html / markrender.annotate_trans_marks）。
+        out.append({"idx": c.get("idx"), "src": src, "zh": c.get("zh") or "",
                     "block_range": [s, e]})
     return out
 
@@ -1248,8 +1255,9 @@ def interleave_into_html(html_str: str, entry_id, content: str, *, enabled=True)
     ★ 插入位置在 html_str（已 annotate，含 <mark>）上用 recognize_blocks 现算 ——
       <mark> 是 inline、不改变顶层块结构，块序号与 content 现算一致，
       缓存的 block_range 可直接对上；按块 end 字节从后往前插，位置不串。
-    ★ 译文块带 data-trans：后端 markrender._text_nodes 跳过它、前端 marksAnchor
-      用 TreeWalker 排除它 —— 划线/批注锚点完全不受译文影响。
+    ★ 译文块带 data-trans + data-seg（段号）：原文锚点靠 markrender._text_nodes
+      跳过 data-trans 保持零污染；译文自身的划线另用「段号 + 段内偏移」一套坐标系
+      （见 markrender.annotate_trans_marks）。
     ★ 无缓存 / 未开启 / 块区间越界 → 原样返回，绝不破坏原文。
     """
     if not enabled or not html_str:
@@ -1263,15 +1271,19 @@ def interleave_into_html(html_str: str, entry_id, content: str, *, enabled=True)
     blocks = recognize_blocks(html_str)
     if not blocks:
         return html_str
-    # 收集插入点：块结束下标 → 该块之后要插的 [(序号, 译文), ...]
+    # 收集插入点：块结束下标 → 该块之后要插的 [(段号, 译文), ...]
+    # ★ 段号用 payload 里的 idx（缺失才退回列表下标）：译文划线的锚点是
+    #   「段号 + 段内偏移」，段号必须跨渲染/续翻稳定，下标会随补完的段前移。
     inserts = {}
     for pi, pair in enumerate(pairs):
         s, e = pair.get("block_range") or (0, 0)
         zh = (pair.get("zh") or "").strip()
         if not zh or not (0 <= s < e <= len(blocks)):
             continue
+        seg = pair.get("idx")
+        seg = int(seg) if isinstance(seg, int) else pi
         last = e - 1                      # 插到单元最后一个块之后
-        inserts.setdefault(last, []).append((pi, zh))
+        inserts.setdefault(last, []).append((seg, zh))
 
     # 按块 end 字节从后往前插（避免前面的插入改变后面的下标）
     points = []
@@ -1286,13 +1298,13 @@ def interleave_into_html(html_str: str, entry_id, content: str, *, enabled=True)
         if (blk.get("tag") or "").lower() in ("", "br"):
             blob = "<br/>" + "<br/>".join(
                 '<span class="trans-inline trans-line" data-trans '
-                'data-chunk="%d" lang="zh-CN">%s</span>'
-                % (pi, html_mod.escape(zh)) for pi, zh in items)
+                'data-seg="%d" lang="zh-CN">%s</span>'
+                % (seg, html_mod.escape(zh)) for seg, zh in items)
         else:
             blob = "".join(
-                '<div class="trans-inline" data-trans data-chunk="%d" '
+                '<div class="trans-inline" data-trans data-seg="%d" '
                 'lang="zh-CN">%s</div>'
-                % (pi, html_mod.escape(zh)) for pi, zh in items)
+                % (seg, html_mod.escape(zh)) for seg, zh in items)
         points.append((pos, blob))
     for pos, blob in sorted(points, key=lambda p: -p[0]):
         html_str = html_str[:pos] + blob + html_str[pos:]

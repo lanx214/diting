@@ -1863,9 +1863,13 @@ a.tag-more:hover { color: var(--text); }
 
 /* ---------------- 正文译文（逐段对照穿插） ----------------
    ★ data-trans 块由后端插在对应原文块之后，真正"在一起"，长文也能对照。
-   ★ 划线零污染靠两层：后端 markrender._stream 跳过 data-trans 子树；
-     前端 marksAnchor 用 TreeWalker 排除（user-select:none 只挡鼠标选中，
-     挡不住 Range.toString——所以前端是显式排除，不是靠 CSS）。
+   ★ 划线两套坐标系（2026-12-07）：
+     · 原文：锚点是「全文纯文本偏移」，靠后端 markrender._text_nodes 跳过
+       data-trans 子树、前端 marksAnchor 用 TreeWalker 排除译文，保证零污染；
+     · 译文：译文长度会随重翻变化，不能用全文偏移 —— 锚点是
+       「段号 data-seg + 段内偏移」，前端选中译文时单独算，后端在块内回填。
+     所以译文必须**可选中**（user-select: text）；它不再靠"无法选中"来保护
+     原文锚点，而是靠两套互不相交的坐标系。
    ★ 视觉对齐「沉浸式翻译」：无背景、无边框、无角标，译文与原文同色同字号
      （只是语言不同，不做灰化弱化），紧贴原文下方，读起来像原生双语排版。
    默认显示（有缓存首屏即展开）；点「翻译」按钮切 body.detail-trans-off 收起。 */
@@ -1875,7 +1879,7 @@ a.tag-more:hover { color: var(--text); }
   color: var(--text);   /* 与正文同色，不做灰化 */
   font-size: 1em; line-height: 1.7; white-space: pre-wrap;
   overflow-wrap: break-word;
-  user-select: none; -webkit-user-select: none;
+  user-select: text; -webkit-user-select: text;
 }
 /* 紧跟在块级原文后的译文稍微压进一点，读起来是"一句原文一句译文"的节奏 */
 p + .trans-inline, li + .trans-inline, h1 + .trans-inline, h2 + .trans-inline,

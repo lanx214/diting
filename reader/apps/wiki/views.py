@@ -2010,6 +2010,12 @@ def _render_body(source_type: str, source_id: str):
                         inner, int(source_id), blk["html"], enabled=True)
             except Exception as exc:  # noqa: BLE001  译文是增值，失败就用纯原文
                 log.warning("marks 正文译文穿插失败 %s/%s: %s", source_type, source_id, exc)
+        # ★ 译文段划线：同样必须在穿插之后（译文块此时才存在）；否则用户一划线，
+        #   OOB 重渲染把译文高亮全弄丢、条目全掉进「未落位」。
+        try:
+            inner = marks.annotate_trans_html(inner, data, undisplayed)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("marks 译文划线回填失败 %s/%s: %s", source_type, source_id, exc)
         return ('<%s class="%s" id="%s" hx-swap-oob="true">%s</%s>' % (
             tag, cls, oid, inner, tag), undisplayed)
     except Exception as exc:  # noqa: BLE001  取不到正文就只刷新列表，不拖垮整个动作

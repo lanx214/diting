@@ -2359,6 +2359,59 @@
     return wantAll ? marksNorm(total) : null;
   }
 
+  /* ---------------- 译文段锚点（data-trans 内的划线） ----------------
+     ★ 译文不能用「全文偏移」：它长度随重翻变、分段翻译时还在补齐，全文坐标
+       一定会漂。这里改用「段号 data-seg + 段内偏移 off」，与后端
+       markrender.annotate_trans_marks 是同一套坐标。
+     ★ 只允许在同一段译文内划；跨「译文 ↔ 原文」的选区不做（两套坐标无法对齐），
+       提示后放弃，而不是存一个注定落不准的锚点。 */
+  function marksTransBlock(node) {
+    var el = node && node.nodeType === 1 ? node : (node && node.parentElement);
+    while (el && el !== document.body) {
+      if (el.hasAttribute && el.hasAttribute("data-trans")) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  /* 块内文本累加到 stopNode/stopOffset 的字符数（归一化口径与后端一致）。
+     与 marksTextBefore 的区别：这里**只在单个译文块内**数，不跳过译文。 */
+  function marksBlockTextBefore(block, stopNode, stopOffset) {
+    var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null);
+    var total = "", n;
+    while ((n = walker.nextNode())) {
+      if (n === stopNode) {
+        return marksNorm(total + n.textContent.slice(0, stopOffset));
+      }
+      total += n.textContent;
+    }
+    return null;
+  }
+
+  function marksTransAnchor(range, block, text) {
+    var seg = block.getAttribute("data-seg");
+    /* 旧片段没有段号（服务端未升级 / 缓存的 HTML）→ 不存无法定位的锚点 */
+    if (seg === null || seg === "") return null;
+    var before = marksBlockTextBefore(block, range.startContainer, range.startOffset);
+    if (before === null) before = "";
+    var all = marksNorm(block.textContent || "");
+    var uptoEnd = marksBlockTextBefore(block, range.endContainer, range.endOffset);
+    var suffix = uptoEnd === null ? "" : all.slice(uptoEnd.length);
+    var n = 0, from = 0;
+    while (true) {
+      var k = before.indexOf(text, from);
+      if (k < 0) break;
+      n++; from = k + 1;
+    }
+    return {
+      target: "trans", seg: Number(seg), off: before.length,
+      text: text,
+      prefix: before.slice(-MARKS_PREFIX_LEN),
+      suffix: suffix.slice(0, MARKS_PREFIX_LEN),
+      nth: n
+    };
+  }
+
   function marksAnchor() {
     /* 从当前选区生成文本锚点 {text, prefix, suffix, offset, nth}
        ★ 不再是「text + 前后 16 字」。正文里同一句话出现两次时，仅靠文字指纹
@@ -2372,6 +2425,20 @@
     if (!text.trim()) return null;
     var range = sel.getRangeAt(0);
     var prefix = "", suffix = "", offset = null, nth = null;
+
+    /* ★ 译文块内划线走另一套坐标（段号 + 段内偏移）。
+       跨「译文 ↔ 原文」的选区无法用任何一套坐标表达，直接拒绝并说清原因。 */
+    var tbStart = marksTransBlock(range.startContainer);
+    var tbEnd = marksTransBlock(range.endContainer);
+    if (tbStart || tbEnd) {
+      if (!tbStart || !tbEnd || tbStart !== tbEnd) {
+        window.toast("译文和原文不能混着划，请分别划", 2600);
+        return null;
+      }
+      var ta = marksTransAnchor(range, tbStart, text);
+      if (!ta) window.toast("这段译文暂不支持划线（缺少段号，刷新页面后再试）", 2800);
+      return ta;
+    }
 
     var ctx = marksSelCtx || marksCtx(document.querySelector(".article-tools"));
     var body = (ctx && ctx.el) ? ctx.el : null;

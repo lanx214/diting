@@ -579,6 +579,16 @@ def hx_entry_detail(request, entry_id):
                 ctx["entry"].content, entry.id, entry.content or "", enabled=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("正文译文穿插失败 entry=%s: %s", entry_id, exc)
+    # ★ 译文段上的划线/批注：必须在穿插**之后**回填（译文块此时才存在）。
+    #   锚点是「段号 + 段内偏移」而不是全文偏移 —— 译文长度会随重翻变，
+    #   用全文坐标一定会漂。落不了位（译文重翻过）的进 undisplayed，记录不丢。
+    if ctx.get("marks"):
+        try:
+            from core import marks as marks_core
+            ctx["entry"].content = marks_core.annotate_trans_html(
+                ctx["entry"].content, ctx["marks"], ctx["marks_undisplayed"])
+        except Exception as exc:  # noqa: BLE001  增值功能，失败不影响正文
+            log.warning("译文划线回填失败 entry=%s: %s", entry_id, exc)
     return render(request, "reader/_entry_detail.html", ctx)
 
 
