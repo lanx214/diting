@@ -3318,7 +3318,12 @@
         .then(function (res) {
           if (bodyTransPoll !== state) return;
           if (!res.ok || !res.html) return;
+          /* ★ 替换前锚住正在读的那句话：普通翻译时正文只增不减、位移很小，
+             但「重译」是整篇换新 —— 旧译文一下子没了，不锚的话滚动会直接跳走。 */
+          var detail = content && content.closest(".entry-detail");
+          var anchor = detail ? bodyTransReadingAnchor(detail) : null;
           if (content) content.innerHTML = res.html;
+          if (detail) bodyTransRestoreAnchor(detail, anchor);
           bodyTransSetOn(true);
         })
         .catch(function () { /* 增量失败静默：主轮询兜底 */ });
@@ -3495,6 +3500,51 @@
         btn.classList.remove("is-busy");
         window.toast("翻译请求失败，请重试", 4000);
       });
+  });
+
+  /* 「重译」：用当前 prompt 重翻这一篇（丢弃旧译文，从零开始）。
+     ★ 为什么要这个入口：改 prompt 不再自动作废旧译文（那会连带用户划在译文上的
+       批注一起落不了位），所以"我想用新 prompt 重翻"必须由人显式发起。
+     ★ 与「翻译」的区别只有 force=1：翻译命中缓存就返回 cached 什么都不做。
+     ★ 二次确认的文案由后端给（need_confirm + msg）：条数在后端数、措辞统一在
+       marks.retranslate_warning 一处，前端不复制判据、不改口径 —— 带 confirm=1
+       重发才是授权，前端拦不住的改包请求后端同样拦。 */
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.closest) return;
+    var reBtn = e.target.closest("[data-body-trans-retrans]");
+    if (!reBtn) return;
+    e.preventDefault();
+    if (reBtn.disabled) return;
+    var entryId = reBtn.getAttribute("data-entry-id");
+    if (!entryId) return;
+
+    function started(res) {
+      if (!res || !res.ok) {
+        window.toast((res && res.error) || "重译失败", 4000);
+        return;
+      }
+      if (res.nothing) { window.toast(res.detail || "正文无需翻译", 3000); return; }
+      var main = document.querySelector("[data-body-trans-trigger]");
+      if (main) main.classList.add("is-busy");
+      /* 译文层保持展开：第一批新译文到达后进度轮询会就地替换正文 */
+      bodyTransSetOn(true);
+      bodyTransStartPoll(main || reBtn, entryId);
+      window.toast("已开始重译…（旧译文将在新译文到达后逐批替换）", 3000);
+    }
+
+    reBtn.disabled = true;
+    postForm("/translate/body", { entry_id: entryId, force: "1" })
+      .then(function (r) {
+        if (!(r && r.need_confirm)) { started(r); return undefined; }
+        if (!confirm(r.msg || "重译会替换现有译文，译文上的划线/批注可能无法再落位。仍然重译？")) {
+          window.toast("已取消重译", 3000);
+          return undefined;
+        }
+        return postForm("/translate/body",
+                        { entry_id: entryId, force: "1", confirm: "1" }).then(started);
+      })
+      .catch(function () { window.toast("重译请求失败，请重试", 4000); })
+      .then(function () { reBtn.disabled = false; });
   });
 
   /* 片段加载完成 → 若这次是「首次打开」，判断要不要自动总结 */

@@ -33,6 +33,16 @@
               aria-expanded="{% if body_pairs %}true{% else %}false{% endif %}"
               aria-controls="article-body-entry-{{ entry.id }}"
               title="{% if body_trans_partial %}续翻剩余段落（已完成的保留）{% else %}翻译正文（逐段对照，译文插在对应原文旁）{% endif %}"><span class="ai-trigger-ico" aria-hidden="true">译</span>{% if body_trans_partial %}续译{% else %}翻译{% endif %}</button>
+      {% if body_pairs %}
+      {% comment %}
+      ★ 「重译」（2026-12-07）：改 prompt 不再自动让旧译文失效，想用新 prompt
+        重翻必须有个显式入口。只在已有译文时出现（没译文时「翻译」本身就是从头翻）。
+        有译文标记时后端会回 need_confirm，前端弹框后才带 confirm=1 重发。
+      {% endcomment %}
+      <button class="body-trans-retrans" type="button" data-body-trans-retrans
+              data-entry-id="{{ entry.id }}"
+              title="用当前提示词重翻这篇正文（会替换现有译文；译文上的划线/批注可能落不了位）">重译</button>
+      {% endif %}
       {% endif %}
       {% include "wiki/_ai_trigger.html" with source_type="entry" source_id=entry.id %}
       {% if entry.url %}

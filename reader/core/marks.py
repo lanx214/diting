@@ -232,6 +232,41 @@ def rerun_warning(source_type, source_id, *, what="这份内容"):
     return dict(c, msg=msg)
 
 
+def trans_mark_counts(source_type, source_id):
+    """只数「锚在译文上」的划线/批注（anchor.target == "trans"）。
+
+    ★ 与 mark_counts 的分工：那个数全部标记，适用「原文被整体换掉」的重跑
+      （原文一换，锚在原文的也失效）。重译正文只换译文，锚在原文的标记一点
+      不受影响 —— 拿全部条数去警告就是误报，会让人不敢动。
+    """
+    d = list_marks(source_type, source_id)
+    h = sum(1 for x in d.get("highlights", []) if _is_trans_anchor(x.get("anchor")))
+    a = sum(1 for x in d.get("annotations", []) if _is_trans_anchor(x.get("anchor")))
+    return {"highlights": h, "annotations": a, "total": h + a}
+
+
+def retranslate_warning(source_type, source_id, *, what="这篇的译文"):
+    """重译正文前的二次确认材料：只针对**译文上**的标记。
+
+    ★ total == 0 时 msg 为空串 → 调用方直接放行，不打扰：没有译文标记时重译
+      对用户是无损的（原文没动，原文标记照旧落位）。
+    ★ 落不了位 ≠ 被删除，这句必须写进 msg（同 rerun_warning 的约定）。
+    """
+    c = trans_mark_counts(source_type, source_id)
+    if not c["total"]:
+        return dict(c, msg="")
+    parts = []
+    if c["highlights"]:
+        parts.append(f"{c['highlights']} 条划线")
+    if c["annotations"]:
+        parts.append(f"{c['annotations']} 条批注")
+    msg = (f"{what}上有 " + "、".join(parts) + "。\n\n"
+           "重译会换掉现有译文，这些标记锚在旧译文的句子位置上，重译后大概率"
+           "无法再落位（记录不会丢，但会掉进页面底部的「未落位」列表）。\n\n"
+           "原文上的划线/批注不受影响。仍然重译？")
+    return dict(c, msg=msg)
+
+
 def _anchor_obj(anchor: str):
     """把落库的 anchor 字符串解析回 dict（渲染层 / 模板用）。空串 → None。"""
     if not anchor:

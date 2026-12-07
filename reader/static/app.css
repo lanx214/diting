@@ -1860,6 +1860,20 @@ a.tag-more:hover { color: var(--text); }
 /* 翻译中 / 缓存态的按钮视觉反馈 */
 .body-trans-trigger.is-busy { opacity: .6; cursor: progress; }
 .body-trans-trigger.is-on { background: #e6f6f4; border-color: #0f766e; color: #0f766e; }
+/* 「重译」= 次要动作（2026-12-07）：虚线胶囊、灰字，不跟「翻译」抢注意力。
+   只在已有译文时出现；点下去会换掉旧译文，所以视觉上刻意做得"不显眼"，
+   但要能看见 —— 改 prompt 后想换新译文只有这一条路。 */
+.body-trans-retrans {
+  display: inline-flex; align-items: center;
+  padding: 3px 9px;
+  border: 1px dashed var(--line); border-radius: 999px;
+  background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; line-height: 1.5;
+  white-space: nowrap; cursor: pointer;
+}
+.body-trans-retrans:hover { border-color: #b45309; color: #b45309; background: #fffbeb; }
+.body-trans-retrans:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.body-trans-retrans:disabled { opacity: .5; cursor: progress; }
 
 /* ---------------- 正文译文（逐段对照穿插） ----------------
    ★ data-trans 块由后端插在对应原文块之后，真正"在一起"，长文也能对照。

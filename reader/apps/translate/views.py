@@ -69,16 +69,37 @@ def status(request):
 # ------------------------------------------------------------------ 正文翻译
 @require_POST
 def body_translate(request):
-    """触发单篇正文翻译（逐片对照）。后台线程跑，前端轮询 body/status。
+    """触发单篇正文翻译（逐段对照）。后台线程跑，前端轮询 body/status。
 
     ★ 幂等由 core.bodytranslate.trigger 负责：缓存命中直接返回 cached，
-      failed 退避期内拒绝；成功后缓存固化，不做"主动重译"。
+      failed 退避期内拒绝；成功后缓存固化。
+    ★ force=1 是「重译」：丢弃已有译文从头翻。改 prompt 不再自动让旧译文失效
+      （见 bodytranslate.CACHE_MIN_VERSION），想换译文只能走这条显式路径。
+      有「译文上」的划线/批注时先回 need_confirm + msg，人点确认才带
+      confirm=1 重发 —— 与「抓取全文」「重跑日报」同一契约，后端权威：
+      前端拦不住的改包请求不该被当成授权。
     """
     entry_id = _int_arg(request, "entry_id", "entry")
     if not entry_id:
         return JsonResponse({"ok": False, "error": "entry_id 非法"}, status=400)
+    force = request.POST.get("force") == "1"
+    if force and request.POST.get("confirm") != "1":
+        try:
+            from core import marks
+            warn = marks.retranslate_warning("entry", str(entry_id))
+        except Exception as exc:  # noqa: BLE001  确认材料算不出来不该 500
+            log.warning("重译确认材料失败 entry=%s：%s", entry_id, exc)
+            warn = {"total": 0, "msg": ""}
+        if warn.get("total"):
+            return JsonResponse({
+                "ok": False, "need_confirm": True, "msg": warn["msg"],
+                "trans_marks": warn["total"],
+                # 老前端把 ok=false 当 error toast，给人话别留"未知原因"
+                "error": "重译会覆盖现有译文，需要确认",
+            })
     try:
-        res = bodytranslate.trigger(int(entry_id))
+        res = (bodytranslate.retranslate(int(entry_id)) if force
+               else bodytranslate.trigger(int(entry_id)))
     except Exception as exc:  # noqa: BLE001
         log.warning("正文翻译触发失败 entry=%s：%s", entry_id, exc)
         return JsonResponse({"ok": False, "error": f"翻译失败：{exc}"}, status=500)

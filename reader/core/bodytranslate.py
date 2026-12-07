@@ -58,6 +58,14 @@ from core.models import EntryBodyTranslation, FeedTranslation
 log = logging.getLogger(__name__)
 
 # prompt/切分口径变了就 +1，落进 EntryBodyTranslation.prompt_version。
+# ★★ 2026-12-07 重要变更：PROMPT_VERSION 与「缓存是否可用」**解耦**。
+#   此前所有读路径都是「版本不等就作废」，结果改一句 prompt 就让全站译文失效
+#   （连带用户划在译文上的批注一起落不了位）。现在：
+#     · PROMPT_VERSION —— 纯元数据，记录「这段译文是哪版 prompt 翻的」，仅供参考；
+#     · CACHE_MIN_VERSION —— 唯一的失效闸门，只有**分段口径真的变了**（块序列/
+#       段号语义变化，旧 block_range 会错位）才手动提高它。
+#   要换新译文请走显式入口（retranslate / 详情页「重译」按钮），由用户当场决定，
+#   而不是在发布新 prompt 时静默清空所有人的译文。
 # ★ v2（2026-12-06）：从「纯文本按字数片」改为「HTML 顶层块聚簇」，缓存格式
 #   从 [{"id","zh"}] 升级为 [{"block_range":[s,e],"zh"}] —— 旧缓存必须失效重翻，
 #   否则新代码拿 block_range 读不到旧数据（或错位）。
@@ -71,6 +79,13 @@ log = logging.getLogger(__name__)
 # ★ v6（2026-12-06）：裸文本里的 <br>/<hr> 也当段落分隔（推文式正文只有 <br><br>，
 #   原来整篇算一个块 → 译文挤成一坨）；块序列变了 → v5 的 block_range 错位，失效重翻。
 PROMPT_VERSION = 6
+
+# 缓存「最低兼容分段口径」：低于它的 block_range 与当前块序列无对齐依据，只能作废。
+# ★ 与 PROMPT_VERSION 分开维护，别混用：
+#   - 改 prompt 文案 / 语气 / 输出要求 → 只 +PROMPT_VERSION（旧译文照常展示）；
+#   - 改 recognize_blocks / cluster_blocks 的切分口径 → 才把这个提到 PROMPT_VERSION。
+#   判据只有一条：**旧缓存的 block_range 还能不能落回同一段原文**。能落就留着。
+CACHE_MIN_VERSION = 6
 
 SYSTEM_PROMPT = """你是正文翻译器。把用户给出的每一段英文文章忠实翻译成简体中文。
 规则：
@@ -118,6 +133,7 @@ class _Job:
         self.started_at = 0.0
         self.finished_at = 0.0
         self.cancel = False      # 用户主动取消：循环检查后优雅退出、保留已完成段
+        self.force = False       # 用户显式「重译」：_run 据此丢弃已完成段从头翻
 
     def snapshot(self):
         return {
@@ -125,7 +141,7 @@ class _Job:
             "total": self.total, "done": self.done, "ok": self.ok,
             "failed": self.failed, "error": self.error,
             "started_at": self.started_at, "finished_at": self.finished_at,
-            "canceled": self.cancel,
+            "canceled": self.cancel, "force": self.force,
         }
 
 
@@ -164,6 +180,18 @@ def cancel_entry(entry_id: int) -> dict:
     return {"ok": True, "canceled": was_running,
             "detail": "已取消，已完成的段落保留，下次点翻译续翻剩余" if was_running
                       else "当前没有进行中的翻译"}
+
+
+def retranslate(entry_id: int) -> dict:
+    """显式「重译」：丢弃已有译文，用当前 prompt 从头翻一遍。
+
+    ★ 改 prompt 不再自动让旧译文失效（见 PROMPT_VERSION / CACHE_MIN_VERSION 的
+      说明），所以「我想用新 prompt 重翻」必须有一条显式路径 —— 就是这个。
+    ★ 二次确认由调用方负责：重译会覆盖旧译文，锚在旧译文句子上的划线/批注
+      大概率落不了位（记录不丢，会掉进页面底部「未落位」列表）。提示文案统一由
+      marks.retranslate_warning 生成，别在视图里另写一套。
+    """
+    return trigger(int(entry_id), manual=True, force=True)
 
 
 # ------------------------------------------------------------------ 文本处理
@@ -748,14 +776,16 @@ def _save_failed(entry_id, feed_id, source_hash, error, *, attempts,
 def _completed_map(entry_id, content) -> dict:
     """断点续翻：读回已完成段 {idx: zh}。
 
-    ★ 只认当前版本 + source_hash 一致 + 状态 done/partial（partial 是取消/中断后的
-      半成品）；failed 也认（失败前已完成的段不丢）。原文变了返回空 → 从头翻。
+    ★ 只认「分段口径兼容」的缓存（prompt_version >= CACHE_MIN_VERSION）+ source_hash
+      一致 + 状态 done/partial（partial 是取消/中断后的半成品）；failed 也认
+      （失败前已完成的段不丢）。原文变了返回空 → 从头翻。
+    ★ 不要求等于当前 PROMPT_VERSION：换 prompt 后旧段照样能续、能复用。
     """
     try:
         row = EntryBodyTranslation.objects.filter(entry_id=int(entry_id)).first()
         if not row or not row.chunks_json:
             return {}
-        if int(row.prompt_version or 0) < PROMPT_VERSION:
+        if int(row.prompt_version or 0) < CACHE_MIN_VERSION:
             return {}
         if row.source_hash != body_hash(content or ""):
             return {}
@@ -817,7 +847,11 @@ def _run(entry_id: int):
 
         # ★ 断点续翻：读回已完成的段（取消/中断/失败前已翻好的不重翻、不重花钱）。
         #   段是纯函数确定性切分的，idx 在原文字节没变时永远对得上。
-        translations = _completed_map(entry_id, entry.content or "")
+        # ★ force（用户点「重译」）：不读旧段，从零开始，旧 chunks 由第一批
+        #   _save_partial 直接覆盖 —— 用户已在二次确认里接受了这次替换。
+        force = bool(getattr(job, "force", False))
+        job.force = False       # 只对本次生效，别漏到下一次（续翻/重试）
+        translations = {} if force else _completed_map(entry_id, entry.content or "")
         seg_retry = {}      # 段级重试计数：失败段立即插回队首，超限才放弃
         max_seg_retry = max(1, settings.BODY_TRANSLATE_SEG_RETRY)
         batch_chars = max(200, settings.BODY_TRANSLATE_BATCH_CHARS)
@@ -837,7 +871,8 @@ def _run(entry_id: int):
         job.finished_at = 0.0
 
         old = EntryBodyTranslation.objects.filter(entry_id=entry_id).first()
-        attempts = int(getattr(old, "attempts", 0) or 0) + 1
+        # 重译是一次全新尝试：不继承上一轮的失败次数（否则点两次就到上限了）
+        attempts = 1 if force else int(getattr(old, "attempts", 0) or 0) + 1
 
         err = ""
         cfg_model = ""
@@ -901,6 +936,11 @@ def _run(entry_id: int):
                 pending = still_failed + pending
 
             # 每批落库一次：已完成段固化（部分展示 + 断点续翻锚点）
+            # ★ force（重译）且这一批一个字都没成（批失败/预算闸门）：先不写库。
+            #   一写就是「只有 total、没有 segs」的空 payload，等于重译还没开始顺利
+            #   就把旧译文抹掉了；等真有新段落库再覆盖才叫「替换」。
+            if force and not translations:
+                continue
             try:
                 _save_partial(entry_id, entry.feed_id, h, units, translations, cfg_model)
             except Exception as exc:  # noqa: BLE001  增量落库失败不打断主流程
@@ -910,9 +950,14 @@ def _run(entry_id: int):
         job.running = False
         if canceled:
             # 用户主动取消：保留已完成段（partial），不写 next_try_at → 不触发自动重试
-            _save_partial(entry_id, entry.feed_id, h, units, translations, cfg_model)
-            job.phase = "canceled"
-            job.error = f"已取消，完成 {len(translations)}/{len(units)} 段"
+            # ★ 重译一个字都没翻出来就被取消：库里的旧译文原封不动，别覆盖成空。
+            if force and not translations:
+                job.phase = "canceled"
+                job.error = "已取消重译，旧译文保留"
+            else:
+                _save_partial(entry_id, entry.feed_id, h, units, translations, cfg_model)
+                job.phase = "canceled"
+                job.error = f"已取消，完成 {len(translations)}/{len(units)} 段"
             log.info("正文翻译已取消 entry=%s：完成 %s/%s 段",
                      entry_id, len(translations), len(units),
                      extra=fields(src="bodytranslate", feed=entry.feed_id, ok=False))
@@ -926,9 +971,14 @@ def _run(entry_id: int):
                      extra=fields(src="bodytranslate", feed=entry.feed_id, ok=True))
         else:
             # 有段未完成（预算中断 / 重试超限）：保留已完成段 → failed 退避重试
-            _save_failed(entry_id, entry.feed_id, h, err or "部分段落未完成",
-                         attempts=attempts, units=units,
-                         translations=translations, model=cfg_model)
+            # ★ 重译 0 段成功：**一个字都不写库**。库里还是那份完整的旧译文，
+            #   页面照旧能看；只把失败写在 job 上让前端提示重试。若写成 failed，
+            #   旧 chunks 被抹成空、按钮还会变成「续译」（点下去续的是旧译文，
+            #   等于骗人），比不写更糟。
+            if not (force and not translations):
+                _save_failed(entry_id, entry.feed_id, h, err or "部分段落未完成",
+                             attempts=attempts, units=units,
+                             translations=translations, model=cfg_model)
             job.phase = "failed"
             job.error = err or "部分段落未完成"
             log.warning("正文翻译未完成 entry=%s：%s（%s/%s 段）",
@@ -968,13 +1018,16 @@ def _category_of(ds, feed_id):
 #   原实现有 6 条 early-return（缓存命中/无需翻译/退避中/预算超限/条目不存在/
 #   gate 拒绝）直接 return 没释放 → 锁永久泄漏 → 此后所有翻译都报
 #   「已有正文翻译任务在跑」，只能重启进程。用 try/finally 统一兜底。
-def trigger(entry_id: int, *, manual: bool = True) -> dict:
+def trigger(entry_id: int, *, manual: bool = True, force: bool = False) -> dict:
     """点按钮触发。幂等：已缓存且 hash 一致 → 直接返回 cached，不重新花钱。
 
     返回 {ok, started|cached, detail}。失败态到期的重试也走这里。
 
     ★ manual 的语义（2026-12-06）：True = 用户点了按钮，False = 后台 retry_tick。
       两者的节流口径不同 —— 见下面 failed 分支的说明。
+    ★ force 的语义（2026-12-07）：True = 用户显式点「重译」，**丢弃已有译文从头翻**
+      （不看缓存、不续翻、不受失败退避/次数限制）。调用方负责先做二次确认
+      —— 重译会换掉旧译文，锚在旧译文句子上的划线/批注大概率落不了位。
     """
     eid = int(entry_id)
     if not _RUN_LOCK.acquire(blocking=False):
@@ -1008,19 +1061,23 @@ def trigger(entry_id: int, *, manual: bool = True) -> dict:
                                "too_long": "正文过长，暂不全文翻译"}.get(reason, "")}
 
         old = EntryBodyTranslation.objects.filter(entry_id=eid).first()
-        if (old and old.status == "done" and old.source_hash == h
-                and old.prompt_version == PROMPT_VERSION
+        # ★ 缓存命中不再要求「版本等于当前 prompt 版本」：只要分段口径兼容、原文没变、
+        #   段数对得上，就是可用的编译结果。换 prompt 想换译文请走 force（重译）。
+        if (not force and old and old.status == "done" and old.source_hash == h
+                and int(old.prompt_version or 0) >= CACHE_MIN_VERSION
                 and _cache_complete(old, len(units))):
             return {"ok": True, "cached": True, "detail": "已缓存译文"}
         # ★ 断点续翻：partial（用户取消）→ 直接放行，不受失败退避/次数约束
         #   （用户主动点的，不该被上一轮 failed 的退避挡住）；_run 会读回已完成段
         #   只翻剩余。failed 状态仍走下面的退避/次数节流，但通过节流后 _run 同样
         #   从已完成段续翻（不会重复花钱翻已完成的段）。
+        #   force=True（重译）时一律不续翻：从头翻，旧段被新译文覆盖。
         resume = False
-        if old and old.status in ("partial", "failed") and old.source_hash == h \
-                and int(old.prompt_version or 0) >= PROMPT_VERSION:
+        if not force and old and old.status in ("partial", "failed") \
+                and old.source_hash == h \
+                and int(old.prompt_version or 0) >= CACHE_MIN_VERSION:
             resume = bool(_completed_map(eid, entry.content or ""))
-        if old and old.status == "failed":
+        if old and old.status == "failed" and not force:
             attempts = int(old.attempts or 0)
             max_attempts = max(1, settings.BODY_TRANSLATE_MAX_ATTEMPTS)
             # ★ 手动点按钮 = 用户明确要求「现在就再试一次」，优先级高于后台的
@@ -1045,6 +1102,7 @@ def trigger(entry_id: int, *, manual: bool = True) -> dict:
         job.error = ""
         job.running = True      # 请求线程先置位，避免前端轮询瞬间看到"已完成"
         job.cancel = False      # ★ 新一次触发必须清掉上次取消的标志，否则秒退
+        job.force = bool(force)  # 传给 _run：True = 不读回已完成段，从头翻
         job.started_at = time.time()
         job.done = job.ok = job.failed = 0
         # 进度分母用「需要翻的段」：emoji/标点段不计入，否则永远差几百段到 200/200
@@ -1114,7 +1172,11 @@ def status(entry_id: int) -> dict:
     st = _job_snapshot(int(entry_id))
     try:
         row = EntryBodyTranslation.objects.filter(entry_id=int(entry_id)).first()
-        if (row and row.status == "done" and not st.get("running")):
+        # ★ 只有「这一轮没说失败/取消」时才用库里的 done 兜底（刷新页面后进度条
+        #   要能恢复成完成态）。重译 0 段成功时不写库、库里仍是旧 done —— 若这里
+        #   无条件覆盖，前端会把一次失败的重译报成「翻译完成」。
+        if (row and row.status == "done" and not st.get("running")
+                and st.get("phase") not in ("failed", "canceled")):
             st.update({"phase": "done", "running": False,
                        "total": row.chunk_count, "done": row.chunk_count,
                        "ok": row.chunk_count})
@@ -1126,9 +1188,11 @@ def status(entry_id: int) -> dict:
 def chunks_for_entry(entry_id, content=None) -> list:
     """给详情页渲染用：返回 [{"block_range":[s,e], "zh": …}, …]。
 
-    ★ 只认当前版本（prompt_version == PROMPT_VERSION）：旧缓存（v1 按字数片只有 id、
-      v2 整 ul 一块）在块级口径下无对齐依据，一律视作失效（用户已同意历史缓存失效重翻）。
-      原文变了（stale）→ 返回空。读路径零写、零花钱。
+    ★ 版本闸门只看 CACHE_MIN_VERSION（分段口径兼容性），**不看当前 PROMPT_VERSION**：
+      换 prompt 后旧译文照常展示 —— 否则每调一次 prompt，全站译文和贴在译文上的
+      划线/批注集体消失，用户得为一次代码演进重新付一遍翻译成本（2026-12-07）。
+      低于 CACHE_MIN_VERSION 的旧缓存（v1 按字数片只有 id、v2 整 ul 一块）在块级
+      口径下无对齐依据，仍视作失效。原文变了（stale）→ 返回空。读路径零写、零花钱。
     ★ 认 done / partial / failed 三种状态：partial = 后台还在翻、已完成的部分先渲染
       出来（增量展示）；failed = 上次失败但已经翻好的段不白翻，照样展示（用户
       2026-12-06 明确要求：翻过的部分默认就该看得见，而不是失败一次全隐藏）。
@@ -1140,8 +1204,8 @@ def chunks_for_entry(entry_id, content=None) -> list:
             status__in=("done", "partial", "failed")).first()
         if not row or not row.chunks_json:
             return []
-        if int(row.prompt_version or 0) < PROMPT_VERSION:
-            return []               # v1 旧缓存失效
+        if int(row.prompt_version or 0) < CACHE_MIN_VERSION:
+            return []               # 分段口径不兼容的旧缓存
         if content is not None and row.source_hash != body_hash(content):
             return []               # stale：译文与当前正文不匹配，不展示
         data = json.loads(row.chunks_json)
@@ -1222,7 +1286,7 @@ def is_partial(entry_id, content=None) -> bool:
     try:
         row = EntryBodyTranslation.objects.filter(entry_id=int(entry_id)).first()
         if not (row and row.status in ("partial", "failed")
-                and int(row.prompt_version or 0) >= PROMPT_VERSION):
+                and int(row.prompt_version or 0) >= CACHE_MIN_VERSION):
             return False
         if content is not None and row.source_hash != body_hash(content):
             return False

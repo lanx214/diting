@@ -460,8 +460,11 @@ class EntryBodyTranslation(models.Model):
 
     ★ 与 EntryTranslation（标题）分开：正文是 to_plain() 后的纯文本按片翻译，
       译文按片号有序存进 `chunks_json`，原文 HTML 不动、译文是独立展示层。
-    ★ 成功（done）= 固化，不再重复花钱；不做"用户主动重译"入口（避免译文漂移
-      导致划线/批注的上下文变化）。但两种失效必须能重翻：
+    ★ 成功（done）= 固化，不会因为改了 prompt 就整批作废（`PROMPT_VERSION` 只作
+      元数据，失效闸门是 `bodytranslate.CACHE_MIN_VERSION`，只在分段口径变化时才提）。
+      想换新译文走**显式入口**：详情页「重译」→ `bodytranslate.retranslate()`，
+      由用户当场确认（重译会覆盖旧译文，锚在旧译文上的划线/批注会落不了位）。
+      必须能自动重翻的两种情况：
         · failed：调用失败 → 退避后自动重试；
         · stale：Miniflux 正文变了（source_hash 不等）→ 自动重译，保证译文与原文对齐。
     ★ 不存 pending：进程崩了下一轮会凭"没行 / failed"自然重来，不留脏状态。
