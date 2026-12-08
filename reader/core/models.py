@@ -179,6 +179,50 @@ class EntryRating(models.Model):
         return f"entry:{self.entry_id} L{self.level}"
 
 
+class TriageQueue(models.Model):
+    """单条判定的排队请求（右键「立即判定 / 重新判定」在分级跑着时的落点）。
+
+    ★ 为什么要落库、而不是放内存 deque：
+      · 本服务跑在 runserver 下，改代码就 autoreload —— 内存队列会被静默清空，
+        用户点了 8 条只判了 2 条，而且**没有任何痕迹**（对「不静默失败」是硬伤）；
+      · 落库后重启由 scheduler 的 drain job 接着跑，前台还能查到「排队中 N 条」。
+
+    ★ 去重口径：同一条目只允许存在一条 pending/running（条件唯一索引），
+      连点两下不会判两遍、不会花两份钱。
+    """
+
+    STATUS = (
+        ("pending", "排队中"),
+        ("running", "判定中"),
+        ("done", "已完成"),
+        ("failed", "失败"),
+        ("skipped", "跳过"),
+    )
+
+    entry_id = models.BigIntegerField()
+    feed_id = models.IntegerField(null=True, blank=True)
+    force = models.BooleanField(default=False, help_text="重新判定：先删已有评级")
+    status = models.CharField(max_length=8, choices=STATUS, default="pending")
+    attempts = models.IntegerField(default=0)
+    level = models.IntegerField(choices=LEVELS, null=True, blank=True)
+    detail = models.CharField(max_length=200, blank=True, default="")
+    requested_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "id"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["entry_id"],
+                condition=models.Q(status__in=["pending", "running"]),
+                name="uniq_triage_queue_active"),
+        ]
+
+    def __str__(self):
+        return f"queue:{self.entry_id} {self.status}"
+
+
 class LlmUsage(models.Model):
     """token 开销总账。feed_id / category_id 皆空 = 公共开销。"""
 

@@ -186,6 +186,11 @@ TRIAGE_LOOKBACK_DAYS = int(env("TRIAGE_LOOKBACK_DAYS", "7"))
 # ★ feed 粒度上限：单个 feed 每轮最多判 N 条（超出留到下一轮，防某个源一次性涌入巨量文章）
 TRIAGE_PER_FEED_LIMIT = int(env("TRIAGE_PER_FEED_LIMIT", "50"))
 
+# ★ 单条判定队列的兜底扫描间隔（秒）：右键「立即判定」撞上分级在跑时会排队，
+#   正常情况下由消费线程立刻接手；这个 job 只负责「重启后把残留队列捡回来」。
+#   设 0 = 不注册（完全依赖消费线程，重启会留下 pending 行不处理）。
+TRIAGE_QUEUE_TICK_SEC = int(env("TRIAGE_QUEUE_TICK_SEC", "30"))
+
 # 日预算（¥）：超限后本轮不再调 LLM，直接停止（条目留到下一轮）
 # ★ 分级与总结**各一个池子**。原先共用一个上限，补跑报告会挤掉当天分级
 #   （实测：补跑 8 天花 ¥1.28 → 分级按单池上限直接停摆，而总结还有额度）。

@@ -537,6 +537,13 @@
         entry_id: item.ids, mode: item.act === "rate-re" ? "re" : "now"
       }).then(function (r) {
         if (!r.ok) { window.toast("判定失败：" + (r.error || "未知错误"), 6000); return; }
+        /* ★ 排队路径：分级正在跑，后端已入队。不立刻刷新（这时还没有结果），
+           改成轮询队列，跑完自动刷新。 */
+        if (r.queued) {
+          window.toast(r.detail || "已排队，跑完自动判定", 6000);
+          watchQueueAndReload();
+          return;
+        }
         window.toast((r.detail || "已判定") + "，正在刷新…", 2500);
         setTimeout(function () { location.reload(); }, 600);
       });
@@ -995,6 +1002,40 @@
   function getCookie(name) {
     var m = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
     return m ? m[2] : "";
+  }
+
+  /* ---------------- 分级队列轮询 ----------------
+     ★ 2026-12-08：单条判定撞上「分级正在跑」时不再报错，而是排队（后端
+       /triage/rate-now 返回 queued=true）。排队后立刻刷新只会看到旧徽标，
+       所以这里轮询 /triage/queue，等队列清零再刷新一次 —— 用户可以连着点
+       十条然后走开。
+     ★ 上限 90 次 × 4 秒 = 6 分钟：超时不再刷，避免一个坏队列把页面拖成自动刷新器。 */
+  var queuePollTimer = null;
+  function watchQueueAndReload() {
+    if (queuePollTimer) clearInterval(queuePollTimer);
+    var tries = 0;
+    queuePollTimer = setInterval(function () {
+      tries += 1;
+      fetch("/triage/queue", { headers: { "HX-Request": "true" } })
+        .then(function (r) { return r.json(); })
+        .then(function (q) {
+          var left = (q.pending || 0) + (q.running || 0);
+          if (left === 0) {
+            clearInterval(queuePollTimer);
+            queuePollTimer = null;
+            window.toast("队列跑完了，正在刷新…", 2000);
+            setTimeout(function () { location.reload(); }, 400);
+          } else if (tries % 5 === 0) {
+            window.toast("队列剩余 " + left + " 条，判定中…", 6000);
+          }
+          if (tries >= 90) {
+            clearInterval(queuePollTimer);
+            queuePollTimer = null;
+            window.toast("队列还在跑，稍后手动刷新可见结果", 6000);
+          }
+        })
+        .catch(function () { /* 网络抖动忽略，下一跳再试 */ });
+    }, 4000);
   }
 
   /* ---------------- 轻量提示 ----------------

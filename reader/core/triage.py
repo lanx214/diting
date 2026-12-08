@@ -21,6 +21,7 @@ from collections import Counter
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import F
 from django.utils import timezone
 
 from core import costreport as cr
@@ -745,9 +746,11 @@ def rate_single(entry_id, force=False):
 
     force=True：先删掉已有评级（重新判定）—— 连 manual 也覆盖，因为这是人的显式动作。
     ★ 与 run_once 共用 _RUN_LOCK：两轮并发会各自调模型，白花钱。
+    ★ 锁被占用时返回 `busy=True`（而不是普通错误）：调用方据此**改排队**，
+      见 enqueue_rate —— 「等这一轮结束再试」对用户是个死胡同。
     """
     if not _RUN_LOCK.acquire(blocking=False):
-        return {"ok": False, "error": "分级正在跑，等这一轮结束再试"}
+        return {"ok": False, "busy": True, "error": "分级正在跑，等这一轮结束再试"}
     try:
         return _rate_single(entry_id, force=force)
     finally:
@@ -758,6 +761,153 @@ def rate_single(entry_id, force=False):
             cache.delete("triage:pending_count")
         except Exception:  # noqa: BLE001
             pass
+
+
+# ------------------------------------------------------------------ 单条判定：排队
+# ★ 为什么要有队列：分级每 5 分钟一轮、一轮可能跑几分钟，而「立即判定」是人的
+#   即时动作。撞上就报错等于让人盯着等 —— 改成排队后可以连着点十条然后走开。
+_QUEUE_KICK_LOCK = threading.Lock()
+_QUEUE_THREAD = None
+
+
+def queue_state() -> dict:
+    """队列现状（纯 DB，不碰 Miniflux —— 前台每几秒轮询一次，不能顺带扫树）。"""
+    from core.models import TriageQueue
+
+    active = TriageQueue.objects.filter(status__in=["pending", "running"])
+    oldest = active.order_by("id").values_list("requested_at", flat=True).first()
+    return {
+        "pending": active.filter(status="pending").count(),
+        "running": active.filter(status="running").count(),
+        "oldest": oldest,
+    }
+
+
+def enqueue_rate(entry_ids, force=False) -> dict:
+    """把单条判定排进队列。已在队列里的条目不重复入队（去重靠条件唯一索引兜底）。"""
+    from core.models import TriageQueue
+
+    ids = []
+    for raw in entry_ids:
+        try:
+            i = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if i > 0 and i not in ids:
+            ids.append(i)
+    if not ids:
+        return {"ok": False, "error": "没有合法的 entry_id"}
+
+    active = set(TriageQueue.objects
+                 .filter(entry_id__in=ids, status__in=["pending", "running"])
+                 .values_list("entry_id", flat=True))
+    rows = [TriageQueue(entry_id=i, force=bool(force)) for i in ids if i not in active]
+    if rows:
+        # ★ ignore_conflicts：并发两次点击时条件唯一索引会挡掉后来的那条，
+        #   这里不该因此整批失败 —— 已经在队列里的条目本来就不需要第二条。
+        TriageQueue.objects.bulk_create(rows, ignore_conflicts=True)
+    started = kick_queue() if rows else False
+    state = queue_state()
+    return {"ok": True, "queued": len(rows), "duplicate": len(ids) - len(rows),
+            "pending": state["pending"], "running": state["running"],
+            "started": started}
+
+
+def kick_queue() -> bool:
+    """拉起消费线程（已有线程在跑就什么都不做）。返回是否新起了线程。"""
+    global _QUEUE_THREAD
+    with _QUEUE_KICK_LOCK:
+        if _QUEUE_THREAD is not None and _QUEUE_THREAD.is_alive():
+            return False
+        t = threading.Thread(target=_queue_worker, name="triage-queue", daemon=True)
+        _QUEUE_THREAD = t
+        t.start()
+        return True
+
+
+def _queue_worker():
+    from django.db import close_old_connections
+
+    try:
+        close_old_connections()
+        drain_queue()
+    except Exception as exc:  # noqa: BLE001  线程里没人接异常，必须自己兜
+        log.error("分级队列消费崩溃：%s", exc)
+    finally:
+        try:
+            close_old_connections()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def drain_queue(max_items=None, lock_wait_sec=180) -> dict:
+    """消费队列：逐条判，每次都重新抢 _RUN_LOCK。
+
+    ★ 抢到锁之后才把行标 running：否则「排队中」的行会一直显示 running 但其实在等锁，
+      前台轮询就分不清「正在花钱判」和「还没轮到」。
+    ★ 锁等待有上限：一轮分级可能跑几分钟，等超时就把行留回 pending，
+      下一轮（或调度器的 drain job）接着来 —— 队列不丢，只是慢。
+    """
+    from core.models import TriageQueue
+
+    stats = {"rated": 0, "failed": 0, "left": 0}
+    n = 0
+    while not (max_items and n >= max_items):
+        row = TriageQueue.objects.filter(status="pending").order_by("id").first()
+        if row is None:
+            break
+        if not _RUN_LOCK.acquire(blocking=True, timeout=lock_wait_sec):
+            log.warning("分级队列：等锁 %ss 超时，%s 条留到下一轮", lock_wait_sec,
+                        TriageQueue.objects.filter(status="pending").count())
+            break
+        try:
+            # ★ 抢占用「带条件的 UPDATE」而不是先读后写：万一有两个消费方
+            #   （进程重启的瞬间、或 shell 里手跑了 drain），同一行只会被一个抢到。
+            claimed = TriageQueue.objects.filter(id=row.id, status="pending").update(
+                status="running", started_at=timezone.now(),
+                attempts=F("attempts") + 1)
+            if not claimed:
+                continue
+            row.refresh_from_db(fields=["status", "attempts", "force"])
+            try:
+                res = _rate_single(row.entry_id, force=row.force)
+            except Exception as exc:  # noqa: BLE001  单条炸掉不能带走整条队列
+                res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            row.finished_at = timezone.now()
+            if res.get("ok"):
+                row.status = "done"
+                row.level = res.get("level")
+                row.detail = (res.get("detail") or "")[:200]
+                stats["rated"] += 1
+            else:
+                row.status = "failed"
+                row.detail = (res.get("error") or "未知错误")[:200]
+                stats["failed"] += 1
+            row.save(update_fields=["status", "level", "detail", "finished_at"])
+        finally:
+            _RUN_LOCK.release()
+        n += 1
+    stats["left"] = TriageQueue.objects.filter(status="pending").count()
+    # ★ 历史行不参与任何判定，只占库：留 30 天够回看「我点过哪些重判」。
+    #   只在队列排空时清，避免每次消费都跑一次 DELETE。
+    if stats["left"] == 0:
+        cutoff = timezone.now() - timedelta(days=30)
+        TriageQueue.objects.filter(
+            status__in=["done", "failed", "skipped"],
+            finished_at__lt=cutoff).delete()
+    if stats["rated"] or stats["failed"]:
+        log.info("分级队列：判完 %s 条（失败 %s），剩余 %s 条",
+                 stats["rated"], stats["failed"], stats["left"],
+                 extra=fields(src="triage_queue", rated=stats["rated"],
+                              fail=stats["failed"], left=stats["left"]))
+    try:
+        from django.core.cache import cache
+
+        cache.delete("triage:pending_count")
+    except Exception:  # noqa: BLE001
+        pass
+    return stats
+
 
 
 def _rate_single(entry_id, force=False):
@@ -963,6 +1113,8 @@ def overview(calls: int = 20, fails: int = 60) -> dict:
         "without_criteria": without,
         "feed_total": len(with_criteria) + len(without),
         "recent": recent,
+        # 单条判定的排队现状（右键「立即判定」撞上分级在跑时落到这里）
+        "queue": queue_state(),
         "budget": {"limit": cr.pool_budget_cny(cr.POOL_TRIAGE),
                    "spent": cr.pool_spent_cny(cr.POOL_TRIAGE)},
         "cfg": {

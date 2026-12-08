@@ -10,7 +10,7 @@ from django.conf import settings
 from django.http import (HttpResponseBadRequest, HttpResponseRedirect,
                          JsonResponse)
 from django.shortcuts import render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from core import promptbuilder, promptspec, triage
 from core import treekit
@@ -273,14 +273,34 @@ def rate_now(request):
     """立即判定 / 重新判定单条（文章右键菜单）。
 
     mode=re 会先删掉已有评级（含人工调整）—— 所以前端要二次确认。
-    同步执行：单条最多 TRIAGE_REPEAT 次调用（自适应），失败也返回 JSON。
+    分级正在跑时不报错，而是**排进队列**（响应带 queued=True），
+    由后台消费线程逐条判；这样可以连着点十条再走开。
     """
-    entry_id = request.POST.get("entry_id") or ""
-    if not entry_id.isdigit():
-        return JsonResponse({"ok": False, "error": "entry_id 非法"}, status=400)
+    raw = request.POST.get("entry_id") or ""
     force = request.POST.get("mode") == "re"
-    res = triage.rate_single(int(entry_id), force=force)
-    return JsonResponse(res, status=200 if res.get("ok") else 502)
+    if not raw.isdigit():
+        return JsonResponse({"ok": False, "error": "entry_id 非法"}, status=400)
+    entry_id = int(raw)
+    res = triage.rate_single(entry_id, force=force)
+    if res.get("ok") or not res.get("busy"):
+        return JsonResponse(res, status=200 if res.get("ok") else 502)
+
+    # ---- 分级正在跑 → 排队（幂等：同一条不会入队两次）
+    q = triage.enqueue_rate([entry_id], force=force)
+    if not q.get("ok"):
+        return JsonResponse(q, status=502)
+    n = q.get("pending") or 0
+    detail = f"分级正在跑，已排队（前面 {n - 1} 条），跑完自动判定" if n > 1 \
+        else "分级正在跑，已排队，跑完自动判定"
+    return JsonResponse({"ok": True, "queued": True, "pending": n,
+                         "detail": detail})
+
+
+@require_GET
+def queue_status(request):
+    """`/triage/queue`：队列现状（前台排队后轮询用；纯 DB 查询，不扫 Miniflux）。"""
+    return JsonResponse(triage.queue_state())
+
 
 
 @require_POST
