@@ -1,0 +1,9 @@
+<div class="layout-switch" id="layout-switch" role="group" aria-label="视图"
+     {% if oob %}hx-swap-oob="true"{% endif %}>
+  <button type="button" class="ls-btn{% if not show_mag %} on{% endif %}"
+          hx-get="/hx/entries?{{ qs_list }}" hx-target="#entry-list"
+          hx-push-url="/?{{ qs_list }}" title="列表视图">☰ 列表</button>
+  <button type="button" class="ls-btn{% if show_mag %} on{% endif %}"
+          hx-get="/hx/entries?{{ qs_mag }}" hx-target="#entry-list"
+          hx-push-url="/?{{ qs_mag }}" title="杂志视图：卡片 + 封面 + 摘要">▦ 杂志</button>
+</div>

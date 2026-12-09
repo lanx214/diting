@@ -112,7 +112,11 @@ def _filters(request) -> dict:
     if status not in ("all", "unread"):
         status = default_status
     q = (request.GET.get("q") or request.POST.get("q") or "").strip()
-    return {"sel": sel, "status": status, "q": q, "levels": _levels_arg(request)}
+    layout = (request.GET.get("layout") or request.POST.get("layout") or "").strip()
+    if layout not in ("list", "mag"):
+        layout = "list"
+    return {"sel": sel, "status": status, "q": q,
+            "levels": _levels_arg(request), "layout": layout}
 
 
 def _int_arg(request, *names):
@@ -154,7 +158,7 @@ def _query_without(filters: dict, *skip) -> str:
     ★ 级别全选时不写 `levels=` —— 让默认态 URL 干净（与旧版 `level=0` 不同）。
     """
     parts = []
-    for key in ("sel", "status", "q", "levels"):
+    for key in ("sel", "status", "q", "levels", "layout"):
         if key in skip:
             continue
         val = filters.get(key)
@@ -162,6 +166,8 @@ def _query_without(filters: dict, *skip) -> str:
             val = _levels_value(val)  # 全选 → ""，下面统一跳过
             if not val:
                 continue
+        elif key == "layout" and val in (None, "", "list"):
+            continue  # 默认列表视图不写进 URL
         elif val in (None, ""):
             continue
         parts.append((key, str(val)))
@@ -463,6 +469,12 @@ def _entries_context(request, filters, nocache=False) -> dict:
         # 行模板据此决定发不发 hx-post（覆盖式由 app.js openReader 走同一条
         # /hx/entry/<id> 链路，展开即标已读、树 OOB 刷新全部复用）。
         "reading_mode": settingkit.effective("reading_mode"),
+        # 列表 / 杂志视图（2026-12-09）：layout 走 URL（change 过滤器会带上），
+        # 刷新、深链、树跳转都能保持当前视图。
+        "layout": ctx["filters"]["layout"],
+        "show_mag": ctx["filters"]["layout"] == "mag",
+        "qs_mag": _query_without(dict(ctx["filters"], layout="mag")),
+        "qs_list": _query_without(dict(ctx["filters"], layout="list")),
     })
     return ctx
 
@@ -515,7 +527,7 @@ def hx_row(request, entry_id):
     #   （那会凭空多出「单独打开」标记 + is-pinned class）。深链不带此参数，
     #   行为逐字不变。
     local = request.GET.get("local") == "1"
-    return render(request, "reader/_row.html", {
+    ctx = {
         "row": row,
         "qs": _query_without(filters, "sel"),
         "detail_qs": _query_without(filters),
@@ -525,7 +537,13 @@ def hx_row(request, entry_id):
         "window": settings.ENTRY_WINDOW,
         # 深链补行时也要知道当前阅读方式（行模板据此决定 hx 属性 / data-open-detail）
         "reading_mode": settingkit.effective("reading_mode"),
-    })
+        "layout": filters["layout"],
+    }
+    # 杂志视图下列表里是卡片；深链补进来的那一条也得是卡片，否则插进 .cards
+    # 网格会变成一个横条。
+    if filters["layout"] == "mag":
+        return render(request, "reader/_card.html", ctx)
+    return render(request, "reader/_row.html", ctx)
 
 
 @require_POST

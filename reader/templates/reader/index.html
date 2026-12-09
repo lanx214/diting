@@ -12,6 +12,7 @@
     <span id="toolbar-title" class="tb-title">{{ title }}</span></div>
 
   <div class="tb-right">
+    {% include "reader/_layout_switch.html" %}
     <div class="dropdown">
       {% include "reader/_mark_form.html" %}
     </div>
@@ -20,6 +21,7 @@
           hx-push-url="true" hx-sync="this:replace"
           hx-trigger="change, keyup changed delay:400ms from:#id_q, submit">
       <input type="hidden" name="sel" value="{{ filters.sel }}">
+      <input type="hidden" name="layout" value="{{ layout }}">
 
       <!-- 所有 / 未读：整体是一个分段控件，选中的那段带高亮前景，没有独立 switch 按钮 -->
       <div class="seg">

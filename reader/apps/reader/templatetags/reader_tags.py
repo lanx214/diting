@@ -1,8 +1,12 @@
 from datetime import timedelta
 from urllib.parse import urlsplit
+import re
 
 from django import template
+from django.conf import settings
 from django.utils import timezone
+
+from core.textutil import strip_html
 
 register = template.Library()
 
@@ -82,6 +86,65 @@ def host(value):
         return ""
     net = net.split("@")[-1].split(":")[0]          # 去掉 userinfo 与端口
     return net[4:] if net.startswith("www.") else net
+
+
+# ------------------------------------------------------------------ 杂志视图
+_IMG_SRC = re.compile(r'<img\b[^>]*?\bsrc=["\']([^"\']+)["\']', re.I)
+_IMG_EXT = re.compile(r"\.(?:jpe?g|png|webp|gif|avif)(?:\?|#|$)", re.I)
+
+
+def _is_miniflux_proxy(url: str) -> bool:
+    """Miniflux 改写过的 /proxy/... 图片在 diting 里加载不出来。
+
+    源站正文被 Miniflux 改写成 `{MINIFLUX_URL}/proxy/<hash>`；这个 hash 依赖
+    Miniflux 服务端密钥/会话，浏览器直接请求 404（实测 localhost 与 127.0.0.1
+    都失败）。与其在卡片上留一块永远加载不出的灰底，不如直接不用这张图。
+    """
+    base = (getattr(settings, "MINIFLUX_BASE_URL", "") or "").rstrip("/")
+    if not base:
+        return False
+    if url.startswith(base + "/proxy/"):
+        return True
+    # 历史内容里可能写死了 localhost，而读的时候换成了 127.0.0.1（或反之）
+    for alt in (base.replace("localhost", "127.0.0.1", 1),
+                base.replace("127.0.0.1", "localhost", 1)):
+        if alt != base and url.startswith(alt + "/proxy/"):
+            return True
+    return False
+
+
+@register.filter
+def entry_cover(entry):
+    """卡片封面：优先源站附件里的图片，其次正文第一张 <img>。
+
+    只放行 http(s) / data:image，其余（相对路径、javascript:）一律当没有封面，
+    避免同源请求打到错误路径或把无关字符串塞进 src。
+    """
+    for enc in getattr(entry, "enclosures", None) or []:
+        if not isinstance(enc, dict):
+            continue
+        url = enc.get("url") or ""
+        mime = enc.get("mime_type") or ""
+        if url and (mime.startswith("image/") or _IMG_EXT.search(url)):
+            if _is_miniflux_proxy(url):
+                return ""
+            return url if re.match(r"(?:https?:|data:image/)", url, re.I) else ""
+    m = _IMG_SRC.search(getattr(entry, "content", "") or "")
+    if not m:
+        return ""
+    url = m.group(1)
+    if _is_miniflux_proxy(url):
+        return ""
+    return url if re.match(r"(?:https?:|data:image/)", url, re.I) else ""
+
+
+@register.filter
+def entry_summary(entry, length=150):
+    """卡片摘要：正文去标签后的前 N 字（中文按字截，不切半个标签）。"""
+    text = strip_html(getattr(entry, "content", "") or "")
+    if len(text) <= length:
+        return text
+    return text[:length].rstrip() + "…"
 
 
 # ------------------------------------------------------------------ 预设话术出口
