@@ -2613,6 +2613,8 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
 .card-meta { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); min-height: 16px; }
 .card-meta .col-feed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70%; }
 .card-meta .col-pin { color: var(--accent); font-size: 11px; white-space: nowrap; }
+/* 时间放行尾：卡片右上角的时间与标题同宽收边，源名长短不再把时间推来推去。 */
+.card-meta .col-time { margin-left: auto; }
 /* 标题完整显示（不再两行截断）；长短不齐由网格行自然对齐。 */
 .card-title { margin: 0; font-size: 15px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
 .card.is-unread .card-title { font-weight: 700; }

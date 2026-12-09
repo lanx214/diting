@@ -1279,7 +1279,8 @@
       if (!url) { window.toast("这条没有原文链接", 1600); return; }
       e.preventDefault();
       e.stopPropagation();
-      window.open(url, "_blank");
+      /* window.open 被弹窗拦截器挡掉时不应连带跳过标已读 */
+      try { window.open(url, "_blank"); } catch (err) { /* 忽略 */ }
       markRowRead(row);
       return;
     }
@@ -2185,6 +2186,12 @@
     if (row) row.classList.toggle("is-selected", !!on);
   }
 
+  /* 打开后立刻关（Esc / ✕）时，正文响应还在路上；hideReader 会清掉
+     dataset.entryId，于是 afterSwap 找不到这条、行状态不翻 —— 服务端已标
+     已读、界面却还显示未读（2026-12-09 用户报「打开-已读好像还没通」）。
+     单独留一个 pendingEntryId，等响应落地后照样把行翻成已读。 */
+  var pendingEntryId = "";
+
   function hideReader() {
     var pane = readerPane();
     if (!pane) return;
@@ -2202,6 +2209,7 @@
     var csrf = (list && list.dataset && list.dataset.csrf) || "";
     pane.hidden = false;
     pane.dataset.entryId = id;
+    pendingEntryId = String(id);
     pane.dataset.qs = qs || "";
     pane.scrollTop = 0;
     pane.innerHTML = '<div class="reader-pane-loading">正在打开…</div>';
@@ -2246,15 +2254,17 @@
   document.body.addEventListener("htmx:afterSwap", function (evt) {
     var t = evt.detail && evt.detail.target;
     if (!t || t.id !== "reader-pane") return;
-    var id = t.dataset.entryId;
+    var id = t.dataset.entryId || pendingEntryId;
     if (!id) return;
     var row = document.getElementById("row-" + id);
     if (row) {
       /* 与手风琴口径一致：data-unread / .is-unread / ✓ 钮三者一起翻。
          只翻前两个会让卡片上的 ✓ 仍显示"未读"，看起来像没标已读（2026-12-09 用户报）。 */
       applyReadState(row, false);
-      row.classList.add("is-selected");
+      /* 已经关掉的层不再加选中高亮，否则列表里会留一条蓝条。 */
+      if (!t.hidden) row.classList.add("is-selected");
     }
+    pendingEntryId = "";
   });
 
   /* 打开失败：给出人话并收起加载态的空壳，不留一个永远"正在打开…"的层。 */
