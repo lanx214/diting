@@ -7,13 +7,6 @@
   --accent: #185fa5;
   --warn: #a32d2d;
   --unread: #23231f;
-
-  /* 阅读排版（G3）：字号 / 行高 / 行宽集中在这里。
-     后续要做「排版设置」时，只改这三个值即可，不用翻下面的规则。 */
-  --read-size: 16px;
-  --read-leading: 1.9;
-  --read-width: 68ch;   /* ≈ 600px，约 37 个汉字一行 */
-  --read-gap: 1.05em;
 }
 
 * { box-sizing: border-box; }
@@ -683,106 +676,9 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-/* ---------------- 正文排版（G3，2026-12-09） ----------------
-   起因：正文一直是 14px/1.75、顶满整宽，h1–h4 / 引用 / 代码 / 图片 / 表格
-   几乎没有样式——长文读起来累。这里只改「正文块里面」的观感：
-     ① 字号与行距分开控制（16px / 1.9），并把行宽收在 68ch；
-     ② 标题层级用字号 + 上间距拉开，不再靠加粗硬顶；
-     ③ 代码块 / 引用 / 表格有独立底色与边界，图片统一圆角与最大宽度。
-   参数全部走 :root 的 --read-* 变量，后面做设置项时不用改这些规则。
-   ★ 不动 .detail 的外框与头部（标题、动作胶囊），避免影响已确认的版式。 */
-.detail-content {
-  font-size: var(--read-size);
-  line-height: var(--read-leading);
-  max-width: var(--read-width);
-  overflow-wrap: break-word;
-}
-.detail-content > :first-child { margin-top: 0; }
-.detail-content > :last-child { margin-bottom: 0; }
-.detail-content p { margin: 0 0 var(--read-gap); }
-
-.detail-content h1,
-.detail-content h2,
-.detail-content h3,
-.detail-content h4,
-.detail-content h5,
-.detail-content h6 {
-  margin: 1.6em 0 .55em;
-  line-height: 1.35;
-  font-weight: 600;
-}
-.detail-content h1 { font-size: 1.4em; }
-.detail-content h2 { font-size: 1.24em; }
-.detail-content h3 { font-size: 1.1em; }
-.detail-content h4 { font-size: 1em; }
-.detail-content h5,
-.detail-content h6 { font-size: .94em; color: var(--muted); }
-
-.detail-content ul,
-.detail-content ol { margin: 0 0 var(--read-gap); padding-left: 1.45em; }
-.detail-content li { margin: .3em 0; }
-.detail-content li > ul,
-.detail-content li > ol { margin: .3em 0 0; }
-
-.detail-content blockquote {
-  margin: 1.2em 0;
-  padding: .1em 0 .1em 1em;
-  border-left: 3px solid var(--line);
-  color: var(--muted);
-}
-.detail-content blockquote p:last-child { margin-bottom: 0; }
-
-.detail-content pre {
-  margin: 1.2em 0;
-  padding: 12px 14px;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #f4f4f1;
-  font-size: .86em;
-  line-height: 1.6;
-}
-.detail-content code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: .9em;
-}
-.detail-content :not(pre) > code {
-  padding: .1em .35em;
-  border-radius: 4px;
-  background: #efefeb;
-}
-.detail-content pre code { font-size: 1em; background: none; padding: 0; }
-
-.detail-content img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 4px;
-}
-.detail-content figure { margin: 1.4em 0; }
-.detail-content figcaption {
-  margin-top: .5em;
-  color: var(--muted);
-  font-size: .85em;
-  text-align: center;
-}
-.detail-content iframe,
-.detail-content video { max-width: 100%; }
-
-.detail-content table {
-  display: block;
-  width: 100%;
-  margin: 1.2em 0;
-  overflow-x: auto;
-  border-collapse: collapse;
-  font-size: .92em;
-  line-height: 1.6;
-}
-.detail-content th,
-.detail-content td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
-.detail-content th { font-weight: 600; background: #f4f4f1; white-space: nowrap; }
-
-.detail-content hr { margin: 2em 0; border: 0; border-top: 1px solid var(--line); }
-.detail-content a { color: var(--accent); text-underline-offset: 2px; }
+.detail-content { font-size: 14px; line-height: 1.75; overflow-wrap: break-word; }
+.detail-content img { max-width: 100%; }
+.detail-content a { color: var(--accent); }
 
 /* ---------------- 阅读时的「知识库里讲这个的页」（2026-11-16） ----------------
    放在正文之后、打开原文之前：读者刚看完正文，此刻的问题才是「这个我是不是想过」。
