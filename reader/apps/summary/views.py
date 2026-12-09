@@ -300,7 +300,6 @@ def weekly_detail(request, week_end):
         "week_end": d,
         "body": _annotate(mdrender.render(text), marks, undisplayed),
         "raw": text,
-        "path": str(wk.weekly_path(d)),
         "marks": marks,
         "marks_undisplayed": undisplayed,
         "marks_source_id": sid,

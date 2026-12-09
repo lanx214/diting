@@ -4,9 +4,48 @@
 功能介绍见 README「核心能力」与专题页：[分级](triage.md) · [知识库](wiki.md) ·
 [标题翻译](translate.md) · [系统通知](notifications.md)。
 
-本页只回答四类问题：**跑起来后怎么观察、出问题怎么排查、怎么手动补跑、改代码后怎么自证。**
+本页只回答五类问题：**拉新代码后怎么更新、跑起来后怎么观察、出问题怎么排查、
+怎么手动补跑、改代码后怎么自证。**
 
-## 1. 运行须知
+## 1. 更新版本（拉新代码后必做）
+
+```bash
+cd diting
+git pull                     # 或 git checkout <tag/commit> 切到指定版本
+
+# 采集层：只有 docker-compose.yml 或镜像版本变了才需要（Miniflux/RSSHub 跟 latest，
+# 跑一次就等于把它们升到最新；升级后 Miniflux 会自己迁移它的库，数据不动）
+docker compose pull && docker compose up -d
+
+cd reader
+. .venv/bin/activate         # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt   # 依赖有增删时必跑；本项目依赖很少，每次都跑也很便宜
+python manage.py migrate          # 有迁移时必跑（先 `migrate --plan` 可预览待执行项）
+```
+
+然后**重启 `runserver`**（`--noreload` 下必须手动重启；普通模式会自动重载代码，
+但不会重装依赖）。
+
+### 为什么这三步一步都不能省
+
+| 漏了 | 典型症状 |
+|---|---|
+| `pip install` | `ModuleNotFoundError: No module named 'lxml'`——页面 500、详情打不开（正文翻译起引入） |
+| `migrate` | `OperationalError: no such table: core_entrybodytranslation`——详情或翻译状态接口报错 |
+| 重启 | 新代码/新 `.env` 没生效（`--noreload` 时最明显），行为像「改了没用」 |
+
+- **怎么确认有没有待跑的迁移**：`python manage.py migrate --plan`，输出
+  `No planned migration operations.` 就是已是最新。
+- **调度不用另外处理**：分级 / 刷新 / 翻译 / 日报周报都随 Web 进程启动，重启即生效，
+  没有独立的 worker 或 cron 要动。
+- **`.env` 不用逐条补**：新增键都有默认值，不写也能跑；想启用新开关再对照
+  `.env.example` 里的注释补。改了 `.env` 本身必须重启（Django 只在启动时读一次）。
+- **更新后自证（可选）**：`python manage.py test core` + §7.1 的离线自检，零成本。
+- **回滚**：`git checkout <旧版本>` 后同样跑一遍 `pip install` / `migrate` / 重启。
+  历史迁移以新增为主（表/列），回退一般不需要反向迁移；但**回退前先备份
+  `reader/data/reader.sqlite3`**——跨过任何删列/改语义的迁移都可能丢数据。
+
+## 2. 运行须知
 
 - **Docker Desktop**：macOS / Windows 桌面端都用它跑采集层（Windows 走 WSL2 后端），
   安装前置交给你的 agent；国内拉镜像超时可在 Engine 设置里加加速器，不改仓库文件。
@@ -19,12 +58,12 @@
   `DJANGO_ALLOWED_HOSTS`，且 `DJANGO_DEBUG=0` 时必须同时设置 `DJANGO_SECRET_KEY`
   （否则拒绝启动——这是保护，不是 bug）。
 
-## 2. 日志与运行状态
+## 3. 日志与运行状态
 
 - 在线看：左侧栏「日志」或 <http://127.0.0.1:8099/logs>（级别/模块/关键字过滤，自动刷新）。
 - 文件在 `reader/data/logs/`：`reader.log` 全量、`error.log` 只收 ERROR+。
 
-## 3. 手动命令（排错 / 补跑）
+## 4. 手动命令（排错 / 补跑）
 
 ```bash
 # 分级：手动跑一轮（--dry-run 只统计）
@@ -48,7 +87,7 @@ rm reader/data/reader.sqlite3*
 `SUMMARY_FRESH_DEADLINE_MIN` 轮询最多 30 分钟。缺**历史**某天日报时周报立即失败
 （历史日报不会自己出现，得先补那份）；缺**当天**的会提示等待，guard 自动重试。
 
-## 4. 目录
+## 5. 目录
 
 ```
 reader/
@@ -64,7 +103,7 @@ reader/
 └── data/              SQLite（WAL）与日志，运行时产物，不入库
 ```
 
-## 5. 排错
+## 6. 排错
 
 - **页面空白 / 500**：看终端日志；多半是采集层没起来或 `.env` 凭据不对。
 - **没配 LLM key**：系统能正常起——分级走零成本默认路径、翻译/总结调用会失败并
@@ -73,9 +112,9 @@ reader/
 - **模板注释**：Django 模板只吃单行 `{# #}`，跨行的会原样渲染到页面上；
   多行注释一律 `{% comment %}`。
 
-## 6. 验证
+## 7. 验证
 
-### 6.1 离线自检（不需要服务在跑）
+### 7.1 离线自检（不需要服务在跑）
 
 ```bash
 cd reader
@@ -103,8 +142,8 @@ python scripts/verify_wiki_mutex_guard.py   # 写视图互斥守卫（AST 扫全
 前置：先 `python manage.py migrate`（verify 脚本会读本地 SQLite；空库也能跑，
 多数断言空通过）。
 
-### 6.2 浏览器端回归
+### 7.2 浏览器端回归
 
 真浏览器 e2e 回归套件（无头 Chrome / CDP 直驱）**未随开源仓库发布**：它依赖特定隔离服务、
 种子数据与系统 Chrome，只对项目内部的改动回归有用。发布版的回归面是单元测试
-（`python manage.py test core`）+ 17 个离线自检（§6.1），改动后跑这两层即可自证没破契约。
+（`python manage.py test core`）+ 17 个离线自检（§7.1），改动后跑这两层即可自证没破契约。

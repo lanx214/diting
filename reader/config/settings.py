@@ -190,6 +190,11 @@ TRIAGE_LOOKBACK_DAYS = int(env("TRIAGE_LOOKBACK_DAYS", "7"))
 # ★ feed 粒度上限：单个 feed 每轮最多判 N 条（超出留到下一轮，防某个源一次性涌入巨量文章）
 TRIAGE_PER_FEED_LIMIT = int(env("TRIAGE_PER_FEED_LIMIT", "50"))
 
+# ★ 单条判定队列的兜底扫描间隔（秒）：右键「立即判定」撞上分级在跑时会排队，
+#   正常情况下由消费线程立刻接手；这个 job 只负责「重启后把残留队列捡回来」。
+#   设 0 = 不注册（完全依赖消费线程，重启会留下 pending 行不处理）。
+TRIAGE_QUEUE_TICK_SEC = int(env("TRIAGE_QUEUE_TICK_SEC", "30"))
+
 # 日预算（¥）：超限后本轮不再调 LLM，直接停止（条目留到下一轮）
 # ★ 分级与总结**各一个池子**。原先共用一个上限，补跑报告会挤掉当天分级
 #   （实测：补跑 8 天花 ¥1.28 → 分级按单池上限直接停摆，而总结还有额度）。
@@ -342,9 +347,25 @@ TRANSLATE_MAX_ATTEMPTS = int(env("TRANSLATE_MAX_ATTEMPTS", "3"))    # 单条自�
 #   不能因为回填把当天的分级预算挤掉（与 2026-10-15 两池拆分的教训一致）。
 TRANSLATE_BUDGET_CNY = float(env("TRANSLATE_BUDGET_CNY", "0.3"))
 # 非 DeepSeek provider 的 cost_cny 为 None，预算池无法累计 → 用调用次数兜底
-TRANSLATE_MAX_CALLS_PER_DAY = int(env("TRANSLATE_MAX_CALLS_PER_DAY", "200"))
+TRANSLATE_MAX_CALLS_PER_DAY = int(env("TRANSLATE_MAX_CALLS_PER_DAY", "500"))
 # 增量扫描单次取多少条（Miniflux 单次上限 1000；7 天窗口通常远小于此）
 TRANSLATE_SCAN_LIMIT = int(env("TRANSLATE_SCAN_LIMIT", "500"))
+
+# ---------------------------------------------------------------- 正文翻译（逐块对照）
+# ★ 用户点按钮才翻、按块缓存（成功固化、不做主动重译）；与标题共用翻译池。
+#   翻译单元 = 若干连续顶层 HTML 块（段级对齐），原文 HTML 不动、译文插到对应块后。
+BODY_TRANSLATE_CHUNK_CHARS = int(env("BODY_TRANSLATE_CHUNK_CHARS", "600"))   # 每单元目标字数（v2 从 2000 降为 600：段级粒度）
+BODY_TRANSLATE_MAX_CHUNKS = int(env("BODY_TRANSLATE_MAX_CHUNKS", "200"))     # 单篇最多单元数（防爆）；列表项各占一单元，故放宽
+BODY_TRANSLATE_CJK_SKIP = float(env("BODY_TRANSLATE_CJK_SKIP", "0.15"))      # CJK 占比超此值视为中文，不翻
+BODY_TRANSLATE_MAX_TOKENS = int(env("BODY_TRANSLATE_MAX_TOKENS", "3000"))    # 单批输出 token 上限（v5 一批多段）
+# v5 动态装批：一段一请求太慢，按累计字符数把多段打进一次 LLM 请求（提效 N 倍）。
+# 默认偏小（1200 字/批）：批太大模型容易漏段/串段；lemmata 说太小就保守点。
+BODY_TRANSLATE_BATCH_CHARS = int(env("BODY_TRANSLATE_BATCH_CHARS", "1200"))  # 每批累计字符上限
+BODY_TRANSLATE_BATCH_MAX_SEGS = int(env("BODY_TRANSLATE_BATCH_MAX_SEGS", "12"))  # 每批最多段数（防碎片段打太多）
+BODY_TRANSLATE_SEG_RETRY = int(env("BODY_TRANSLATE_SEG_RETRY", "2"))         # 批内失败段插回下一批重试次数上限
+BODY_TRANSLATE_MAX_ATTEMPTS = int(env("BODY_TRANSLATE_MAX_ATTEMPTS", "3"))   # 失败自动重试上限
+BODY_TRANSLATE_RETRY_TICK_SEC = int(env("BODY_TRANSLATE_RETRY_TICK_SEC", "120"))  # 后台扫失败项重试的周期
+BODY_TRANSLATE_RETRY_BATCH = int(env("BODY_TRANSLATE_RETRY_BATCH", "5"))     # 每轮最多重排几篇（防打爆翻译池）
 
 # ---------------------------------------------------------------- 系统通知
 # macOS 通知（terminal-notifier）。用于三件事：L3 点名、日报生成完成、日报生成失败。

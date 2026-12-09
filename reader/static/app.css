@@ -472,6 +472,25 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
 }
 .entry-row.is-unread .col-title .t-en { font-weight: 400; }
 
+/* 标题策略（正文→纯文本标题）：摘要主行 inline（与 L 徽标同行），
+   原标题灰色小字副行对照 —— 与标题翻译的双语对照同一套视觉语义。 */
+.col-title .t-strategy {
+  display: inline;
+  line-height: 1.45;
+}
+.col-title .t-raw {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-row.is-unread .col-title .t-raw { font-weight: 400; }
+
 .lv {
   display: inline-block;
   font-size: 11px;
@@ -1432,6 +1451,8 @@ a.tag-more:hover { color: var(--text); }
 .k-summary_global { background: #6b7280; }
 .k-summary_weekly { background: #a21caf; }
 .k-translate_title { background: #0f766e; }
+/* 正文翻译：与标题同色系但更浅，柱子相邻时能分清两段（同属翻译池）。 */
+.k-translate_body { background: #14b8a6; }
 /* 知识库五类：色相刻意挑上面 8 条没用过的（橙/青柠/靛/粉/青），
    因为柱子挤在一起时，同色系的深浅分不清（深紫 vs 紫 就是反例）。 */
 .k-wiki_chat { background: #ea580c; }
@@ -1847,6 +1868,84 @@ a.tag-more:hover { color: var(--text); }
 .ai-trigger[aria-expanded="true"] { background: #eef4fb; border-color: var(--accent); }
 .ai-trigger-ico { font-size: 11px; line-height: 1; }
 .ai-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 翻译中 / 缓存态的按钮视觉反馈 */
+.body-trans-trigger.is-busy { opacity: .6; cursor: progress; }
+.body-trans-trigger.is-on { background: #e6f6f4; border-color: #0f766e; color: #0f766e; }
+/* 「重译」= 次要动作（2026-12-07）：虚线胶囊、灰字，不跟「翻译」抢注意力。
+   只在已有译文时出现；点下去会换掉旧译文，所以视觉上刻意做得"不显眼"，
+   但要能看见 —— 改 prompt 后想换新译文只有这一条路。 */
+.body-trans-retrans {
+  display: inline-flex; align-items: center;
+  padding: 3px 9px;
+  border: 1px dashed var(--line); border-radius: 999px;
+  background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; line-height: 1.5;
+  white-space: nowrap; cursor: pointer;
+}
+.body-trans-retrans:hover { border-color: #b45309; color: #b45309; background: #fffbeb; }
+.body-trans-retrans:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.body-trans-retrans:disabled { opacity: .5; cursor: progress; }
+
+/* ---------------- 正文译文（逐段对照穿插） ----------------
+   ★ data-trans 块由后端插在对应原文块之后，真正"在一起"，长文也能对照。
+   ★ 划线两套坐标系（2026-12-07）：
+     · 原文：锚点是「全文纯文本偏移」，靠后端 markrender._text_nodes 跳过
+       data-trans 子树、前端 marksAnchor 用 TreeWalker 排除译文，保证零污染；
+     · 译文：译文长度会随重翻变化，不能用全文偏移 —— 锚点是
+       「段号 data-seg + 段内偏移」，前端选中译文时单独算，后端在块内回填。
+     所以译文必须**可选中**（user-select: text）；它不再靠"无法选中"来保护
+     原文锚点，而是靠两套互不相交的坐标系。
+   ★ 视觉对齐「沉浸式翻译」：无背景、无边框、无角标，译文与原文同色同字号
+     （只是语言不同，不做灰化弱化），紧贴原文下方，读起来像原生双语排版。
+   默认显示（有缓存首屏即展开）；点「翻译」按钮切 body.detail-trans-off 收起。 */
+.trans-inline {
+  margin: 2px 0 0; padding: 0 0 2px;
+  border: none; background: transparent;
+  color: var(--text);   /* 与正文同色，不做灰化 */
+  font-size: 1em; line-height: 1.7; white-space: pre-wrap;
+  overflow-wrap: break-word;
+  user-select: text; -webkit-user-select: text;
+}
+/* 紧跟在块级原文后的译文稍微压进一点，读起来是"一句原文一句译文"的节奏 */
+p + .trans-inline, li + .trans-inline, h1 + .trans-inline, h2 + .trans-inline,
+h3 + .trans-inline, h4 + .trans-inline, h5 + .trans-inline, h6 + .trans-inline,
+blockquote + .trans-inline, dt + .trans-inline, dd + .trans-inline {
+  margin-top: 4px;
+}
+.trans-inline-label { display: none; }   /* 沉浸式无角标，纯文字对照 */
+/* 裸文本正文（段间只有 <br>，推文式）：译文是行内 span，跟在「原文行」的下一行。
+   用块级 div 会额外多一次换行，段落间距翻倍 —— 这里必须保持行内。 */
+.trans-inline.trans-line { display: inline; margin: 0; padding: 0; }
+body.detail-trans-off .trans-inline { display: none; }
+.detail-trans-progress {
+  margin: 8px 0 0; padding: 7px 12px;
+  font-size: 13px; color: var(--text);
+  background: #fff7e6;               /* 淡黄底，醒目但不刺眼 */
+  border: 1px solid #f0d9a8; border-radius: 6px;
+  display: flex; align-items: center; gap: 8px;
+}
+/* 翻译中给个小圆点脉冲，告诉用户"在动" */
+.detail-trans-progress::before {
+  content: ""; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); opacity: .7;
+  animation: trans-pulse 1.2s ease-in-out infinite;
+  flex: none;
+}
+@keyframes trans-pulse {
+  0%, 100% { opacity: .25; transform: scale(.8); }
+  50% { opacity: .9; transform: scale(1.15); }
+}
+.detail-trans-text { flex: 1; }
+.detail-trans-cancel {
+  flex: none; padding: 2px 10px;
+  font: inherit; font-size: 12px; line-height: 1.5;
+  color: var(--muted); background: #fff;
+  border: 1px solid #e3d9c0; border-radius: 999px;
+  cursor: pointer;
+}
+.detail-trans-cancel:hover { color: var(--text); border-color: #c9b98f; }
+.detail-trans-cancel:disabled { opacity: .6; cursor: default; }
+.detail-trans-progress[hidden] { display: none; }
 
 /* 拖动/缩放时锁住选中与光标：不锁的话会一边拖一边把正文选中一片 */
 body.ai-dragging, body.ai-dragging * { cursor: grabbing !important; user-select: none !important; }

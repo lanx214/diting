@@ -109,6 +109,12 @@ python manage.py runserver 127.0.0.1:8099
 reader 和采集层读**同一份 `.env`**：启动时自动加载仓库根目录的它，采集层的凭据
 就在里面——不需要单独配连接信息或 API token。
 
+> **已经装过、只是更新到新版本？** 上面的命令不是「只跑一次」的：拉了新代码要重新
+> `pip install -r requirements.txt`（依赖会增删，例如正文翻译引入了 lxml）→
+> `python manage.py migrate`（新表/新字段）→ 重启。漏依赖是
+> `ModuleNotFoundError`、漏迁移是 `no such table`，两种都会在页面上直接报错。
+> 完整步骤与自查见 [docs/deploy.md](docs/deploy.md#1-更新版本拉新代码后必做)。
+
 > ⚠️ reader **没有任何登录鉴权**，上面还是 Django 开发服务器——只监听
 > 127.0.0.1 自用，**不要暴露到公网**。局域网/VPN 访问的注意事项见
 > `.env.example` 开头与 [docs/deploy.md](docs/deploy.md)（对外前必须关 DEBUG、换 SECRET_KEY）。
@@ -161,6 +167,24 @@ reader 和采集层读**同一份 `.env`**：启动时自动加载仓库根目�
 机制细节（投票实测数据、四层配置边界、为什么不用规则）见
 **[docs/triage.md](docs/triage.md)**。
 
+### 正文翻译：逐段对照，点一下才翻
+
+英文长文读不动时，详情页有「翻译」按钮：**原文一段、中文紧跟一段**，不是整篇
+替换、也不是摘要。点下去才翻——正文动辄上百段，自动跑就变成悄悄烧钱。
+
+- 翻完一段就先展示一段，长文不用等整篇；
+- 进度条可**取消**，下次点「续译」只翻剩下的段，已完成的不重复花钱；
+- 按「累计 1200 字符 / 最多 12 段」动态装批，一次请求翻多段；模型漏了某段，
+  只重试那一段，不影响同批其他段；
+- 翻完原地更新正文，不折叠、不丢阅读位置；
+- **改 prompt 不会让已有译文失效**：想用新 prompt 重翻，点译文旁的「重译」，
+  有划线/批注时先确认（译文上的标注会进「未落位」，原文上的不受影响）；
+- 译文本身也能划线 / 批注（锚定段号，重翻后失配会进「未落位」列表，记录不丢）；
+- 与标题翻译共用翻译池预算（默认 ¥0.3/天），默认走免费模型 agnes。
+
+分段口径、跳过规则、失败与重试、全部参数见
+**[docs/translate.md](docs/translate.md#正文翻译逐段对照)**。
+
 ### 日报 + 周报：带引用、数字核对过
 
 日报每天 07:30 汇总上一个 24 小时窗口的 L1–L3，分层压缩成文；每个要点带
@@ -198,7 +222,7 @@ reader 和采集层读**同一份 `.env`**：启动时自动加载仓库根目�
 
 ### 顺带一提
 
-- **标题翻译**：按 feed 开启中英对照，独立预算池，超限只停翻译 →
+- **翻译**：标题按 feed 开启、后台自动中英对照；正文点按钮才逐段对照 →
   [docs/translate.md](docs/translate.md)
 - **系统通知**：L3 点名、日报/周报完成与失败直达页面（mac / win 都有后端）→
   [docs/notifications.md](docs/notifications.md)
@@ -294,7 +318,7 @@ Linux 理论可跑（Python + Docker + SQLite）但未验证。
 | 部署 / 运行 / 排错 | [docs/deploy.md](docs/deploy.md)                                |
 | 分级机制细节       | [docs/triage.md](docs/triage.md)                                |
 | 知识库完整流程     | [docs/wiki.md](docs/wiki.md)                                    |
-| 标题翻译           | [docs/translate.md](docs/translate.md)                          |
+| 翻译（标题 / 正文） | [docs/translate.md](docs/translate.md)                          |
 | 系统通知           | [docs/notifications.md](docs/notifications.md)                  |
 | 独立运维脚本       | [scripts/README.md](scripts/README.md)                          |
 | 参与方式 / 报漏洞  | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |

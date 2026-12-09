@@ -26,7 +26,10 @@
       {% if not single_feed %}<span class="col-feed" title="{{ row.entry.feed_title }}">{{ row.entry.feed_title }}</span>{% endif %}
       <span class="col-title">
         {% include "reader/_level_badge.html" with row=row %}
-        {% if row.translation and row.translation.title_zh != row.entry.title %}
+        {% if row.title_strategy and row.strategy_title %}
+          <span class="t-strategy" title="已开启标题策略（正文摘要）">{{ row.strategy_title }}</span>
+          <span class="t-raw" title="原标题：{{ row.entry.title }}">{{ row.entry.title }}</span>
+        {% elif row.translation and row.translation.title_zh != row.entry.title %}
           <span class="t-zh" lang="zh-Hans">{{ row.translation.title_zh }}</span>
           <span class="t-en" lang="en">{{ row.entry.title }}</span>
         {% else %}

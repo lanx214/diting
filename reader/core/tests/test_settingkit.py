@@ -58,6 +58,9 @@ class EffectiveTest(TestCase):
         self.assertTrue(sk.effective("notify_ignore_dnd"))
 
     def test_reset_falls_back_to_env(self):
+        from django.conf import settings
         sk.write("summary_hour", "9")
         sk.reset("summary_hour")
-        self.assertEqual(sk.effective("summary_hour"), 7)   # .env 默认
+        # 比的是 settings 里的默认值，不是写死的小时数 —— 默认值会随产品决策调整
+        # （2026-11-29 已从 07:30 后移到 12:00），写死会让这条测试无谓地烂掉。
+        self.assertEqual(sk.effective("summary_hour"), settings.SUMMARY_HOUR)

@@ -232,6 +232,41 @@ def rerun_warning(source_type, source_id, *, what="这份内容"):
     return dict(c, msg=msg)
 
 
+def trans_mark_counts(source_type, source_id):
+    """只数「锚在译文上」的划线/批注（anchor.target == "trans"）。
+
+    ★ 与 mark_counts 的分工：那个数全部标记，适用「原文被整体换掉」的重跑
+      （原文一换，锚在原文的也失效）。重译正文只换译文，锚在原文的标记一点
+      不受影响 —— 拿全部条数去警告就是误报，会让人不敢动。
+    """
+    d = list_marks(source_type, source_id)
+    h = sum(1 for x in d.get("highlights", []) if _is_trans_anchor(x.get("anchor")))
+    a = sum(1 for x in d.get("annotations", []) if _is_trans_anchor(x.get("anchor")))
+    return {"highlights": h, "annotations": a, "total": h + a}
+
+
+def retranslate_warning(source_type, source_id, *, what="这篇的译文"):
+    """重译正文前的二次确认材料：只针对**译文上**的标记。
+
+    ★ total == 0 时 msg 为空串 → 调用方直接放行，不打扰：没有译文标记时重译
+      对用户是无损的（原文没动，原文标记照旧落位）。
+    ★ 落不了位 ≠ 被删除，这句必须写进 msg（同 rerun_warning 的约定）。
+    """
+    c = trans_mark_counts(source_type, source_id)
+    if not c["total"]:
+        return dict(c, msg="")
+    parts = []
+    if c["highlights"]:
+        parts.append(f"{c['highlights']} 条划线")
+    if c["annotations"]:
+        parts.append(f"{c['annotations']} 条批注")
+    msg = (f"{what}上有 " + "、".join(parts) + "。\n\n"
+           "重译会换掉现有译文，这些标记锚在旧译文的句子位置上，重译后大概率"
+           "无法再落位（记录不会丢，但会掉进页面底部的「未落位」列表）。\n\n"
+           "原文上的划线/批注不受影响。仍然重译？")
+    return dict(c, msg=msg)
+
+
 def _anchor_obj(anchor: str):
     """把落库的 anchor 字符串解析回 dict（渲染层 / 模板用）。空串 → None。"""
     if not anchor:
@@ -241,6 +276,36 @@ def _anchor_obj(anchor: str):
     except (ValueError, TypeError):
         return None
     return obj if isinstance(obj, dict) else None
+
+
+def _is_trans_anchor(anchor) -> bool:
+    """这条锚点是不是「译文段锚点」（段号 + 段内偏移，不是全文文本流坐标）。"""
+    return isinstance(anchor, dict) and anchor.get("target") == "trans"
+
+
+def annotate_trans_html(html_str: str, data: dict, undisplayed=None) -> str:
+    """把锚在**译文**上的划线/批注回填到 `data-trans` 块内。
+
+    ★ 调用时机有硬约束：必须在正文翻译穿插（bodytranslate.interleave_into_html）
+      **之后**。译文块是穿插时才出现的，穿插前调这里只会全部落空。
+    ★ 与 annotate_html 分工：那个只管原文锚点（全文文本流），这个只管译文锚点
+      （段号 + 段内偏移）。两边都跳过对方的锚点，谁也不会把对方的条目误报成
+      "未落位"。
+    ★ 找不到段 / 段内文字不匹配（译文被重翻过）→ 进 undisplayed，记录不丢。
+    """
+    items = []
+    for h in (data or {}).get("highlights", []):
+        if _is_trans_anchor(h.get("anchor")):
+            items.append({"id": h["id"], "kind": "highlight", "anchor": h.get("anchor"),
+                          "text": (h.get("note") or "").strip()})
+    for a in (data or {}).get("annotations", []):
+        if _is_trans_anchor(a.get("anchor")):
+            items.append({"id": a["id"], "kind": "annotation", "anchor": a.get("anchor"),
+                          "text": (a.get("body") or "").strip()})
+    if not items or not html_str:
+        return html_str
+    from core import markrender
+    return markrender.annotate_trans_marks(html_str, items, undisplayed)
 
 
 def annotate_html(html_str: str, data: dict, undisplayed=None) -> str:
@@ -261,10 +326,18 @@ def annotate_html(html_str: str, data: dict, undisplayed=None) -> str:
     items = []
     # ★ text 是「hover 时显示的文字」：划线取备注（note），批注取正文（body）。
     #   没有文字就留空 —— 前端据此决定 hover 只出按钮组、还是出文字卡片。
+    # ★ 译文锚点（anchor.target == "trans"）在这里**直接跳过**：它们的坐标系是
+    #   「段号 + 段内偏移」，在"只有原文的文本流"里根本不存在，交给
+    #   annotate_trans_html 在译文块里回填（见该函数）。若不跳过，它们会全部被
+    #   误判成"落不了位"，底部列表凭空多出一堆其实已经高亮过的条目。
     for h in (data or {}).get("highlights", []):
+        if _is_trans_anchor(h.get("anchor")):
+            continue
         items.append({"id": h["id"], "kind": "highlight", "anchor": h.get("anchor"),
                       "text": (h.get("note") or "").strip()})
     for a in (data or {}).get("annotations", []):
+        if _is_trans_anchor(a.get("anchor")):
+            continue
         items.append({"id": a["id"], "kind": "annotation", "anchor": a.get("anchor"),
                       "text": (a.get("body") or "").strip()})
     if not items:

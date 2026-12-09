@@ -93,6 +93,19 @@ def start():
     log.info("已注册 triage：每 %s 分钟（provider=%s model=%s；总开关在 job 入口判）",
              settings.TRIAGE_INTERVAL_MIN, settings.LLM_PROVIDER,
              llm_model_name())
+
+    # ★ 单条判定队列的兜底（2026-12-08）：右键「立即判定」撞上分级在跑时，请求会
+    #   排队而不是报错，正常情况下消费线程立刻接手。这个 job 只处理「消费线程没接上」
+    #   的情形 —— 主要是进程重启（autoreload / 手动重启）后队列里的 pending 行。
+    #   没有 pending 行时它只是一次 COUNT，零成本。
+    if settings.TRIAGE_QUEUE_TICK_SEC > 0:
+        _scheduler.add_job(
+            _safe(triage.drain_queue, "triage_queue"),
+            trigger="interval", seconds=settings.TRIAGE_QUEUE_TICK_SEC,
+            id="triage_queue", replace_existing=True,
+        )
+        log.info("已注册分级队列兜底：每 %s 秒捡一次残留（队列由消费线程即时处理）",
+                 settings.TRIAGE_QUEUE_TICK_SEC)
     if settings.FAST_REFRESH_ENABLED:
         from core import fastrefresh
 
@@ -126,6 +139,20 @@ def start():
     log.info("已注册标题翻译：每 %s 秒扫描（首跳错开 %s 秒避让 triage；已开启 %s 个源，池预算 ¥%s）",
              settings.TRANSLATE_TICK_SEC, offset, _translate_count(),
              settings.TRANSLATE_BUDGET_CNY)
+
+    # ★ 正文翻译的失败重试（2026-12-06 补）：此前 next_try_at 只写不读，
+    #   失败后必须用户再点按钮才会重翻，与「失败必然重试」的约定不符。
+    #   正文不在 feed 扫描链路上，单独注册一个短周期 tick 扫到期失败项。
+    from core import bodytranslate
+
+    _scheduler.add_job(
+        _safe(bodytranslate.retry_tick, "bodytranslate_retry"),
+        trigger="interval", seconds=settings.BODY_TRANSLATE_RETRY_TICK_SEC,
+        id="bodytranslate_retry", replace_existing=True,
+    )
+    log.info("已注册正文翻译重试：每 %s 秒扫描到期失败项（每轮最多 %s 篇）",
+             settings.BODY_TRANSLATE_RETRY_TICK_SEC,
+             settings.BODY_TRANSLATE_RETRY_BATCH)
     _register_summary(CronTrigger)
     _register_weekly(CronTrigger)
     _scheduler.start()

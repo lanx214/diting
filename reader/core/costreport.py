@@ -38,7 +38,7 @@ KIND_LABELS = dict(LlmUsage.KINDS)
 #   图例有名字、柱子里看不见（周报 2026-10-29 就这样隐身过）。
 KIND_ORDER = ["triage", "prompt_build", "summary_entry", "summary_feed",
               "summary_category", "summary_global", "summary_weekly",
-              "translate_title",
+              "translate_title", "translate_body",
               "wiki_chat", "wiki_extract", "wiki_compile", "wiki_lint",
               "wiki_summary", "profile_proposal"]
 PUBLIC_LABEL = "公共"
@@ -173,8 +173,8 @@ def last_days(days: int) -> Range:
 
 
 # ------------------------------------------------------------------ 预算分池
-# ★ 分级（triage + prompt_build）、总结（summary_*）、标题翻译（translate_title）
-#   各一个池子。共用一个池子时的实测后果：补跑 8 天报告花 ¥1.28 → 当日累计超限 →
+# ★ 分级（triage + prompt_build）、总结（summary_*）、翻译（translate_title +
+#   translate_body）各一个池子。共用一个池子时的实测后果：补跑 8 天报告花 ¥1.28 → 当日累计超限 →
 #   分级当天直接停摆，而总结自己还有额度。节奏不同、优先级也不同，就该分开算。
 BUDGET_KEY = "daily_budget_cny"                       # 旧单池键（保留兼容读取）
 BUDGET_KEY_TRIAGE = "triage_budget_cny"
@@ -199,15 +199,16 @@ POOL_KINDS = {
     POOL_TRIAGE: ("triage", "prompt_build", "profile_proposal"),
     POOL_SUMMARY: ("summary_entry", "summary_feed", "summary_category",
                    "summary_global"),
-    # ★ 标题翻译独立成一池：回填可能一次花掉几十条的钱，
-    #   绝不能挤掉当天的分级/总结（与两池拆分同一条教训）。
-    POOL_TRANSLATE: ("translate_title",),
+    # ★ 翻译独立成一池：标题回填 + 正文逐片翻译共用，绝不能挤掉当天的分级/总结。
+    #   正文翻译（translate_body）token 量级远大于标题，与标题共享预算：
+    #   先共池观察，若正文把标题挤死再考虑拆池（chain 见 POOL_NOTES）。
+    POOL_TRANSLATE: ("translate_title", "translate_body"),
     POOL_WEEKLY: ("summary_weekly",),
     POOL_WIKI: ("wiki_chat", "wiki_extract", "wiki_compile", "wiki_lint",
                 "wiki_summary"),
 }
 POOL_LABELS = {POOL_TRIAGE: "分级", POOL_SUMMARY: "日报",
-               POOL_TRANSLATE: "标题翻译", POOL_WEEKLY: "周报",
+               POOL_TRANSLATE: "翻译", POOL_WEEKLY: "周报",
                POOL_WIKI: "知识库"}
 
 #: 池 → 超限后果的人话说明（/costs 预算卡直接渲染，模板不再做 if/elif）。
@@ -218,7 +219,7 @@ POOL_LABELS = {POOL_TRIAGE: "分级", POOL_SUMMARY: "日报",
 #   所以这段文字也必须收进单一来源，漏了就是 KeyError（当场响）。
 POOL_NOTES = {
     POOL_TRIAGE: "超限后本轮停止判级，条目留到下一轮",
-    POOL_TRANSLATE: "超限后本轮停止翻译标题，剩余条目下一轮/次日继续",
+    POOL_TRANSLATE: "超限后停止翻译（标题与正文共用此池），已翻的缓存保留，剩余下一轮/次日继续",
     POOL_SUMMARY: "超限后本次日报降级为规则版报告",
     POOL_WEEKLY: "超限后本次周报生成失败，可次日手动重跑",
     POOL_WIKI: "超限后对话与编译会被拒绝并明确提示，次日恢复",
@@ -248,7 +249,7 @@ POOL_DEFAULTS = {
 }
 
 # 参与"总览合计 / 预算状态"的池子（新增池子时改这里，别在调用点抄列表）。
-# ★ 顺序 = /costs 预算卡的显示顺序：分级 → 标题翻译 → 日报 → 周报 → 知识库。
+# ★ 顺序 = /costs 预算卡的显示顺序：分级 → 翻译 → 日报 → 周报 → 知识库。
 #   日报放翻译右边（用户 2026-10-29 指定）：翻译是附属动作，不该插在两个
 #   主内容池中间。知识库同为「主内容」池，追加在末尾而不是插进日报周报之间。
 ALL_POOLS = (POOL_TRIAGE, POOL_TRANSLATE, POOL_SUMMARY, POOL_WEEKLY, POOL_WIKI)

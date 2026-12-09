@@ -1,4 +1,4 @@
-{% load reader_tags %}<div id="tree" hx-swap-oob="true">{% include "reader/_tree_body.html" %}</div>
+{% load reader_tags %}{% if oob_tree %}<div id="tree" hx-swap-oob="true">{% include "reader/_tree_body.html" %}</div>{% endif %}
 {% comment %}
 ★ 「打开原文」的命中区（2026-10-16 改）
   原来只有 meta 行末尾一个 12px 的「原文 ↗」，想跳原文得瞄准那个小字，很难点。
@@ -22,7 +22,28 @@
       {% comment %}
       ★ 「问AI」放在「原文」左边（用户 2026-10-31 指定）：两个都是关于这篇的
         主动作，挨在一起比一个浮标更可发现，也不挡正文。
+      ★ 「翻译」放在「问AI」左边：只对开启翻译的 feed 显示（gating 与标题同源）。
+        逐片对照，点开显示译文层，再点收起；译文缓存，重开不重新花钱。
       {% endcomment %}
+      {% if body_can_translate %}
+      <button class="body-trans-trigger ai-trigger{% if body_pairs %} is-on{% endif %}" type="button"
+              data-body-trans-trigger data-entry-id="{{ entry.id }}"
+              data-has-cache="{% if body_pairs %}1{% else %}0{% endif %}"
+              data-partial="{% if body_trans_partial %}1{% else %}0{% endif %}"
+              aria-expanded="{% if body_pairs %}true{% else %}false{% endif %}"
+              aria-controls="article-body-entry-{{ entry.id }}"
+              title="{% if body_trans_partial %}续翻剩余段落（已完成的保留）{% else %}翻译正文（逐段对照，译文插在对应原文旁）{% endif %}"><span class="ai-trigger-ico" aria-hidden="true">译</span>{% if body_trans_partial %}续译{% else %}翻译{% endif %}</button>
+      {% if body_pairs %}
+      {% comment %}
+      ★ 「重译」（2026-12-07）：改 prompt 不再自动让旧译文失效，想用新 prompt
+        重翻必须有个显式入口。只在已有译文时出现（没译文时「翻译」本身就是从头翻）。
+        有译文标记时后端会回 need_confirm，前端弹框后才带 confirm=1 重发。
+      {% endcomment %}
+      <button class="body-trans-retrans" type="button" data-body-trans-retrans
+              data-entry-id="{{ entry.id }}"
+              title="用当前提示词重翻这篇正文（会替换现有译文；译文上的划线/批注可能落不了位）">重译</button>
+      {% endif %}
+      {% endif %}
       {% include "wiki/_ai_trigger.html" with source_type="entry" source_id=entry.id %}
       {% if entry.url %}
       <a class="orig-btn" href="{{ entry.url }}" target="_blank" rel="noopener"
@@ -39,7 +60,27 @@
       <span class="detail-orig-title" lang="en">{{ entry.title }}</span>
     {% endif %}
   </h2>
+  {% comment %}
+  ★ 正文翻译进度（放在标题下方、正文之前）：长文翻译时一打开就能看到进度，
+    不用滚到底。翻译中显示「翻译中… n/N 段」+ 取消按钮；完成/取消后隐藏。
+    data-trans 后端穿插。文案只改 .detail-trans-text，别动取消按钮。
+  {% endcomment %}
+  {% if body_can_translate %}
+  <div class="detail-trans-progress" id="detail-trans-progress-{{ entry.id }}"
+       data-body-trans-progress data-entry-id="{{ entry.id }}" hidden>
+    <span class="detail-trans-text">翻译中…</span>
+    <button type="button" class="detail-trans-cancel" data-body-trans-cancel
+            title="取消翻译，已完成的段落会保留，下次点翻译续翻剩余">取消</button>
+  </div>
+  {% endif %}
   <div class="detail-content" id="article-body-entry-{{ entry.id }}">{{ entry.content|safe }}</div>
+  {% comment %}
+  ★ 正文译文（逐段对照）：译文块 data-trans 由后端 interleave_into_html 直接插在
+    对应原文块后（真·在一起）。划线锚点靠两层保障零污染：后端 markrender._stream
+    跳过 data-trans 子树，前端 marksAnchor 用 TreeWalker 排除 data-trans 节点。
+    ★ 有缓存时首屏已穿插好；点「翻译」只切换这些块的显隐（CSS class on body）。
+    没有缓存时空着，点按钮触发翻译，完成后由 app.js 重新拉取详情片段或就地插入。
+  {% endcomment %}
   {% include "wiki/_relate_read.html" %}
   {% if entry.url %}
   <div class="detail-foot">

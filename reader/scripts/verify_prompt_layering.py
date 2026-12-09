@@ -198,6 +198,15 @@ try:
     from core import summary  # noqa: E402
     S0 = summary.S0_USER
     check("S0 第四节叫「谛听札记」", "## 四、谛听札记" in S0)
+    check("S0 第五节叫「值得动手」", "## 五、值得动手" in S0)
+    check("行动项不写派发/待办/看板", all(k in S0 for k in ("不写派发", "不写待办", "不写看板")))
+    check("行动项优先从 L3 挑但不硬过滤", "优先从 〔L3〕里挑" in S0 and "不因级别低就漏" in S0)
+    check("行动项不计入正文预算", "不计入上面\n    1800 字正文预算" in S0)
+    # 周报基于日报做二次提炼，编号顺延到五，系统异常段让位到六
+    from core import weekly as _wk_action  # noqa: E402
+    check("W0 第五节叫「本周值得动手」", "## 五、本周值得动手" in _wk_action.W0_USER)
+    check("周报行动项基于日报去重归并 + 挖跨天新项",
+          "去重 + 归并" in _wk_action.W0_USER and "跨天才成立" in _wk_action.W0_USER)
     check("不再出现旧标题「我的观察与建议」", "我的观察与建议" not in S0)
     check("札记要求「至多 3 件」", "至多 3 件" in S0)
     # ★ 2026-11-23 用户定：日报札记的三件事已带引用、点名文章，必读/选读是
@@ -210,10 +219,12 @@ try:
     check("注入日报的画像不引导必读/选读/可跳过分档",
           all(k not in promptspec.profile_notes_block()
               for k in ("必读", "选读", "可跳过")))
-    # ★ 用户这次只改日报：周报第四节仍要两档，钉住防后续「顺手统一」。
+    # ★ 2026-12-06 用户定：周报「四、下周关注与阅读优先级」也一并移除 ——
+    #   必读/选读两档和日报札记一样，是对「本周主线 + 值得动手」的重复劳动，
+    #   作用不大。沿用「不引导即禁止」口径：prompt 里彻底删掉这一节。
     from core import weekly  # noqa: E402
-    check("周报仍保留必读/选读两档（本次只改日报）",
-          all(k in weekly.W0_USER for k in ("必读", "选读")))
+    check("周报已移除「下周关注/必读/选读」这一节",
+          all(k not in weekly.W0_USER for k in ("下周关注", "阅读优先级", "必读", "选读")))
     check("跨文章趋势/矛盾要标注推测", "（推测）" in S0)
     check("无大事要直说", "本日无大事" in S0)
     check("明确禁止复述统计（点名了具体指标）",

@@ -302,7 +302,7 @@ S0_USER = """基于下面的素材生成一份 Markdown 日报。
    如果内容确实重要仍要提上来；同一件事只有 L1 来源时不能因为级别低就不写。
    每源最多挑 1–2 条重点，别让默认 L3 的源整源刷屏。
 1. **结构**：直接从「## 二、按分类内容汇总」开始，接着「## 三、异常告警」、
-   「## 四、谛听札记」。
+   「## 四、谛听札记」、「## 五、值得动手」。
    ★ 不要输出「数量统计」段 —— 那一节由系统按表格与文字行生成并放在你正文前面。
    ★★ **你不需要、也不许解读这些统计**：条目数、占比、集中度、源产出、分类分布
       一律不许在正文任何地方复述或评论（"TOP3 源占 57% 意味着…"这种话不要写）。
@@ -336,6 +336,16 @@ S0_USER = """基于下面的素材生成一份 Markdown 日报。
    也**不要自己写「来源索引」小节** —— 引用就地跟在要点后面即可。
 10. **篇幅上限：正文控制在 1800 字以内**。宁缺毋滥 ——
     按分类各写 2–4 条最值得看的，写不完就先写重要的，**绝不为了凑数拉长**。
+11. **「## 五、值得动手」写法**（本段只提炼可行动项，最多 3 条，**不计入上面
+    1800 字正文预算**）：
+    - 从素材里挑「看完之后你可能会想去做点什么」的事，每件一行：
+      「做什么」+ 一句「为什么现在值得做」（按【读者画像】+【分级先验】判），
+      **每件必须带引用** `[源名 · 时分](URL)`。
+    - 优先从 〔L3〕里挑，但 L2/L1 里确有值得动手的也照提，不因级别低就漏。
+    - 只写「值得进一步打开原文 / 跟进」这一种轻动作，**不写派发、不写待办、
+      不写看板**；点到为止，做不做由读者决定。
+    - 今天没有值得动手的事，就直说「本日无值得动手的事」，**不凑数、不硬给建议**。
+    - 不要把札记里已经写过的内容原样搬家：札记说「什么重要」，这里说「那可以做什么」。
 
 【窗口】{window}
 【条目统计】窗口内 {n} 条来自 {p} 个源（其中 {unrated} 条配了判据但尚未判定完，暂按该源默认级别处理）
@@ -718,13 +728,15 @@ def _s0_pass(items, s1, by_cat, stats, run_id, anomalies, window_label,
     blocks = []
     covered = []
     for cat_id, cat in by_cat.items():
+        # ★ S0 的分类标题不带级别分布括号：S0 prompt 明令「不许解读分类分布」，
+        #   塞括号等于给它一条「只许看不许用」的无效输入，还让标题时有时无
+        #   （模型有时照抄、有时省略）。级别先验已由单条素材的〔Lx〕角标承载，
+        #   S1 那层的 _level_brief 保留（S1 需要它排序），S0 不再重复。
         if cat_id in s1:
-            blocks.append(f"### {cat['title']}（{_level_brief(cat['items'])}）\n"
-                          f"{s1[cat_id]['text']}")
+            blocks.append(f"### {cat['title']}\n{s1[cat_id]['text']}")
             covered.extend(s1[cat_id]["items"])
         else:
-            blocks.append(f"### {cat['title']}（未触发分层，直接给条目｜"
-                          f"{_level_brief(cat['items'])}）\n"
+            blocks.append(f"### {cat['title']}\n"
                           + "\n\n".join(_render_item(it) for it in cat["items"]))
             covered.extend(cat["items"])
     unrated = sum(1 for it in items if it.get("unrated_reason") == "pending")
@@ -1469,7 +1481,16 @@ def wait_until_fresh(end, *, deadline_min: int = None, poll_sec: int = None,
 
     meta, tree = _meta_index()
     nodes = _nodes_of(tree) or (fallback_nodes or {})
-    stale = _stale_details(nodes, end)
+
+    def _active(nodes: dict) -> dict:
+        """只保留未暂停的源：暂停源（Miniflux `disabled`）本就不刷新，
+        `last_success` 永远是旧的，算进「未更新」会白等一整轮 deadline。
+        与 refresh_stale / fastrefresh 同一口径。"""
+        return {fid: n for fid, n in nodes.items()
+                if not getattr(n, "disabled", False)}
+
+    active = _active(nodes)
+    stale = _stale_details(active, end)
     while True:
         checks += 1
         now = time.monotonic()
@@ -1484,9 +1505,9 @@ def wait_until_fresh(end, *, deadline_min: int = None, poll_sec: int = None,
 
         # 只在「首次 / 数量变化 / 每分钟」打日志，避免 20s 一条刷屏
         if checks == 1 or len(stale) != last_count or now - last_log_t >= 60:
-            log.info("等待 feed 更新：仍有 %s/%s 个源未更新，最多再等 %ss"
-                     "（第 %s 次检查）",
-                     len(stale), len(nodes), max(0, int(deadline - now)), checks)
+            log.info("等待 feed 更新：仍有 %s/%s 个源未更新（不含暂停源），"
+                     "最多再等 %ss（第 %s 次检查）",
+                     len(stale), len(active), max(0, int(deadline - now)), checks)
             last_log_t, last_count = now, len(stale)
 
         time.sleep(min(poll_sec, max(0.5, deadline - now)))
@@ -1499,7 +1520,8 @@ def wait_until_fresh(end, *, deadline_min: int = None, poll_sec: int = None,
         fresh_nodes = _nodes_of(tree)
         if fresh_nodes:
             nodes = fresh_nodes
-        stale = _stale_details(nodes, end)
+        active = _active(nodes)
+        stale = _stale_details(active, end)
 
 
 def _allow_refresh(day: _date, catch_up: bool) -> bool:

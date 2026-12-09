@@ -179,6 +179,50 @@ class EntryRating(models.Model):
         return f"entry:{self.entry_id} L{self.level}"
 
 
+class TriageQueue(models.Model):
+    """单条判定的排队请求（右键「立即判定 / 重新判定」在分级跑着时的落点）。
+
+    ★ 为什么要落库、而不是放内存 deque：
+      · 本服务跑在 runserver 下，改代码就 autoreload —— 内存队列会被静默清空，
+        用户点了 8 条只判了 2 条，而且**没有任何痕迹**（对「不静默失败」是硬伤）；
+      · 落库后重启由 scheduler 的 drain job 接着跑，前台还能查到「排队中 N 条」。
+
+    ★ 去重口径：同一条目只允许存在一条 pending/running（条件唯一索引），
+      连点两下不会判两遍、不会花两份钱。
+    """
+
+    STATUS = (
+        ("pending", "排队中"),
+        ("running", "判定中"),
+        ("done", "已完成"),
+        ("failed", "失败"),
+        ("skipped", "跳过"),
+    )
+
+    entry_id = models.BigIntegerField()
+    feed_id = models.IntegerField(null=True, blank=True)
+    force = models.BooleanField(default=False, help_text="重新判定：先删已有评级")
+    status = models.CharField(max_length=8, choices=STATUS, default="pending")
+    attempts = models.IntegerField(default=0)
+    level = models.IntegerField(choices=LEVELS, null=True, blank=True)
+    detail = models.CharField(max_length=200, blank=True, default="")
+    requested_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "id"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["entry_id"],
+                condition=models.Q(status__in=["pending", "running"]),
+                name="uniq_triage_queue_active"),
+        ]
+
+    def __str__(self):
+        return f"queue:{self.entry_id} {self.status}"
+
+
 class LlmUsage(models.Model):
     """token 开销总账。feed_id / category_id 皆空 = 公共开销。"""
 
@@ -191,6 +235,10 @@ class LlmUsage(models.Model):
         ("summary_global", "总结·全局汇总"),
         ("summary_weekly", "总结·周报"),
         ("translate_title", "标题翻译"),
+        # ★ 正文翻译（逐片对照）。与 translate_title 共用「翻译池」，但 kind 分开：
+        #   两者 token 量级差几十倍，账本必须能分得清是谁花的（加 kind 要同步
+        #   costreport.KIND_ORDER 与 app.css 的 .k-<key>）。
+        ("translate_body", "正文翻译"),
         # ★ 知识库（第 5 池）开销。命名对应「环节」而不是「功能按钮」：
         #   chat=文章内对话，extract=对话后抽候选，compile=候选编译成原子页，
         #   lint=守门审计。
@@ -397,6 +445,29 @@ class FeedTranslation(models.Model):
         return f"feed:{self.feed_id} translate={'on' if self.enabled else 'off'}"
 
 
+class FeedTitleStrategy(models.Model):
+    """feed 级「标题策略」开关（本地数据，不写 Miniflux）。
+
+    ★ 背景：某些源（如 RSSHub 雪球 timeline）把 title 写成「作者名/转发」，
+      正文塞进 description，导致列表里只剩一排光秃秃的作者名，可读性差。
+      开启后，该 feed 的列表标题改用「正文剥 HTML 后的纯文本摘要」，
+      达到 /xueqiu/user 那种「标题即正文」的体验。
+
+    ★ 默认关闭：没有行 / `enabled=False` 都算关。这是**纯展示层**语义，
+      和 FeedTranslation 一样不写 Miniflux、不进分级/总结/搜索/清洗链路。
+    ★ 为什么不用 A 方案（运行时判定标题是否「无意义」再回退）：开关是
+      feed 级手动开的，人只会对「标题确实没意义」的源打开它，不需要运行时
+      再逐条猜 —— 语义更简单，判据只在一处（用户 2026-12-06 拍板选 B）。
+    """
+
+    feed_id = models.IntegerField(unique=True)
+    enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"feed:{self.feed_id} title_strategy={'on' if self.enabled else 'off'}"
+
+
 class EntryTranslation(models.Model):
     """条目标题译文。一个 entry 只有一行；重译是覆盖，不堆历史。
 
@@ -427,6 +498,48 @@ class EntryTranslation(models.Model):
 
     def __str__(self):
         return f"entry:{self.entry_id} {self.status}"
+
+
+class EntryBodyTranslation(models.Model):
+    """正文译文（逐片对照，轮换缓存）。一篇 entry 一行。
+
+    ★ 与 EntryTranslation（标题）分开：正文是 to_plain() 后的纯文本按片翻译，
+      译文按片号有序存进 `chunks_json`，原文 HTML 不动、译文是独立展示层。
+    ★ 成功（done）= 固化，不会因为改了 prompt 就整批作废（`PROMPT_VERSION` 只作
+      元数据，失效闸门是 `bodytranslate.CACHE_MIN_VERSION`，只在分段口径变化时才提）。
+      想换新译文走**显式入口**：详情页「重译」→ `bodytranslate.retranslate()`，
+      由用户当场确认（重译会覆盖旧译文，锚在旧译文上的划线/批注会落不了位）。
+      必须能自动重翻的两种情况：
+        · failed：调用失败 → 退避后自动重试；
+        · stale：Miniflux 正文变了（source_hash 不等）→ 自动重译，保证译文与原文对齐。
+    ★ 不存 pending：进程崩了下一轮会凭"没行 / failed"自然重来，不留脏状态。
+    """
+
+    STATUS = (("done", "完成"), ("failed", "失败"), ("stale", "原文已变"),
+              ("partial", "翻译中（部分完成）"))
+
+    entry_id = models.BigIntegerField(unique=True)
+    feed_id = models.IntegerField(db_index=True)
+    # entry.content 的 sha256：幂等依据，正文变了旧译文失效（stale → 重译）
+    source_hash = models.CharField(max_length=64, blank=True, default="")
+    # 分片译文：[{"id":0,"zh":"…"}, {"id":1,"zh":"…"}, …]，按 id 升序
+    chunks_json = models.TextField(blank=True, default="")
+    # 缓存的切片数（= 原文切了几片）；渲染对照时据此对齐，也用于发现"翻了一半"
+    chunk_count = models.IntegerField(default=0)
+    status = models.CharField(max_length=12, choices=STATUS, default="done")
+    model = models.CharField(max_length=64, blank=True, default="")
+    prompt_version = models.IntegerField(default=1)
+    attempts = models.IntegerField(default=0)
+    next_try_at = models.DateTimeField(null=True, blank=True)
+    translated_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=200, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["feed_id", "status"])]
+
+    def __str__(self):
+        return f"entry:{self.entry_id} body {self.status}"
 
 
 class EntryFullFetch(models.Model):

@@ -430,13 +430,13 @@ check("★ 不再有「star 清单」章（章节模块已删除，不只是没�
       not hasattr(wk, "star_section"), hasattr(wk, "star_section"))
 
 # 摘要必须**插进模型写的这一节**，而不是另起一章；标题失配也不许丢
-_body = "## 四、下周关注\n\n- x\n\n## 五、star 里的线索\n\n第一条线索…"
+_body = "## 三、跨周趋势\n\n- x\n\n## 四、star 里的线索\n\n第一条线索…"
 _ins = wk.insert_star_brief(_body, "SUMMARY-LINE")
 check("★ 插在「star 里的线索」标题之后、正文之前",
-      _ins.index("SUMMARY-LINE") > _ins.index("## 五")
+      _ins.index("SUMMARY-LINE") > _ins.index("## 四")
       and _ins.index("SUMMARY-LINE") < _ins.index("第一条线索"), _ins)
 check("摘要不破坏后续正文（原文字一个不少）",
-      "第一条线索…" in _ins and "## 四、下周关注" in _ins)
+      "第一条线索…" in _ins and "## 三、跨周趋势" in _ins)
 check("★ 摘要与后文之间留空行（只隔一个 \\n 属软换行，会渲染成同一段）",
       "SUMMARY-LINE\n\n" in _ins, repr(_ins[_ins.index("SUMMARY-LINE"):][:40]))
 check("★ 标题找不到时追加到末尾，不静默丢（系统真值宁丑勿失）",
@@ -491,10 +491,10 @@ check("★ W0 要求写「star、划线、批注里的线索」（否则 star �
       "star、划线、批注里的线索" in wk.W0_USER)
 check("★ 明确要求线索跨 ≥2 条痕迹并禁止复述数量",
       "至少涉及 **2 条**" in wk.W0_USER and "本周星了 N 篇" in wk.W0_USER)
-check("★ 系统段只剩一章：异常为「六」（star 清单已移除）",
+check("★ 系统段只剩一章：异常为「六」（下周关注已移除；五留给模型的「本周值得动手」）",
       "## 六、本周异常" in wk.anomaly_section(_ANOM)
-      and "## 七、" not in wk.anomaly_section(_ANOM))
-check("★ 概览不再重复加星数（已移到「五」首行，同一件事只写一遍）",
+      and "## 五、" not in wk.anomaly_section(_ANOM))
+check("★ 概览不再重复加星数（已移到「四」首行，同一件事只写一遍）",
       "加星" not in wk.overview_section(
           datetime(2026, 10, 29).date(),
           {"need": 7, "covered": 7, "missing": [], "degraded": []}, _ANOM, 0))

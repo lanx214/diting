@@ -14,6 +14,8 @@ from core import clicktrack, httpkit, promptspec
 from core import refreshjob
 from core import signals as signals_core
 from core import translate as translate_core
+from core import bodytranslate
+from core import titlestrategy as titlestrategy_core
 from core import triage as triage_core
 from core import readergroups as rgroups
 from core import treeorder
@@ -112,6 +114,17 @@ def _filters(request) -> dict:
     return {"sel": sel, "status": status, "q": q, "levels": _levels_arg(request)}
 
 
+def _int_arg(request, *names):
+    for name in names:
+        raw = (request.POST.get(name) or request.GET.get(name) or "").strip()
+        if raw:
+            try:
+                return int(raw)
+            except ValueError:
+                return None
+    return None
+
+
 def _scope(sel: str):
     """`sel` → (范围类型, id)。`group:` 是**虚拟分组**（本地层，见 core/readergroups.py）。"""
     if sel == "starred":
@@ -164,7 +177,8 @@ def _tree():
       侧栏的手动顺序因此不会漏到 summary / 开销那边。
     """
     return treeorder.apply(
-        rgroups.decorate(_annotate_translate(_annotate_cfg(get_datasource().list_tree()))))
+        rgroups.decorate(_annotate_title_strategy(
+            _annotate_translate(_annotate_cfg(get_datasource().list_tree())))))
 
 
 def tree_view():
@@ -187,6 +201,23 @@ def _annotate_translate(tree):
     for cat in tree:
         for f in cat.feeds:
             f.translate = states.get(f.id)
+    return tree
+
+
+def _annotate_title_strategy(tree):
+    """给 feed 挂 `title_strategy` 布尔（是否开了「正文→标题」策略）。
+
+    ★ 与 _annotate_translate 同构，但只需布尔、无需状态字典 —— 纯展示层。
+    ★ 取不到不拖垮树（默认全关）。
+    """
+    try:
+        enabled = titlestrategy_core.enabled_feed_ids()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读取标题策略状态失败：%s", exc)
+        return tree
+    for cat in tree:
+        for f in cat.feeds:
+            f.title_strategy = f.id in enabled
     return tree
 
 
@@ -283,6 +314,11 @@ def _load_entries(filters: dict, tree=None, nocache: bool = False):
             search=filters["q"],
             limit=settings.ENTRY_WINDOW,
         )
+        # ★ 服务端按原始 published_at 排序，但「即将上映」类源把**上映日期（未来）**
+        #   写进了 published_at，导致这些条目被服务端排到最上。数据源层已经把未来
+        #   时间回退成了 created_at（真实抓取时间），但服务端排序顺序已定死，这里
+        #   再按回退后的时间重排一次，才能让「全部文章」真正按内容到手时间排序。
+        entries.sort(key=ds._sort_time, reverse=True)
 
     return _decorate(entries, filters, tree)
 
@@ -311,6 +347,9 @@ def _decorate(entries, filters: dict, tree=None):
     #   源走零成本默认路径，给了入口也是假动作（2026-11-20）。
     cfg_feeds = {f.id for c in tree for f in c.feeds
                  if getattr(f, "has_cfg", False)} if tree else set()
+    # 哪些 feed 开了「标题策略」（正文→标题）。开了的 feed 列表行标题改用摘要。
+    strategy_feeds = {f.id for c in tree for f in c.feeds
+                      if getattr(f, "title_strategy", False)} if tree else set()
 
     now = timezone.now()
     rows = []
@@ -329,6 +368,9 @@ def _decorate(entries, filters: dict, tree=None):
                      "translation": translations.get(e.id),
                      "feed_translate": e.feed_id in translate_feeds,
                      "has_cfg": e.feed_id in cfg_feeds,
+                     "title_strategy": e.feed_id in strategy_feeds,
+                     "strategy_title": (titlestrategy_core.title_for(e)
+                                        if e.feed_id in strategy_feeds else ""),
                      "published": published})
     return rows
 
@@ -487,6 +529,7 @@ def hx_entry_detail(request, entry_id):
         return HttpResponseBadRequest(f"条目不存在：{exc}")
     if entry is None:
         return HttpResponseBadRequest("条目不存在")
+    was_unread = bool(entry.unread)
     if entry.unread:
         try:
             ds.mark_read([entry.id])
@@ -494,10 +537,26 @@ def hx_entry_detail(request, entry_id):
         except Exception as exc:  # 写回失败也要能看内容
             log.warning("mark_read 失败 entry=%s: %s", entry_id, exc)
 
-    ctx = _tree_context(request, _filters(request))
+    # ★ refresh=1：原地重渲染（翻译完成 / 取消后刷新正文），**不刷树**。
+    #   树那条 OOB 只用于「展开即标已读 → 未读数要变」，而这条早就读过了；
+    #   为它重算一遍全站统计是纯浪费（实测同一条片段 117KB → 5.5KB）。前端拿到
+    #   纯正文片段直接 innerHTML 替换，展开态和滚动位置都由前端自己守
+    #   （见 app.js bodyTransReload）。
+    #   ★ 例外：这次真的把未读标成已读时，未读数变了，树必须刷。
+    refresh = (request.GET.get("refresh") == "1") and not was_unread
+    ctx = {} if refresh else _tree_context(request, _filters(request))
+    ctx["oob_tree"] = not refresh
     ctx["entry"] = entry
     # 只有该 feed 开着翻译才展示；关闭后详情标题也回原文
     ctx["translation"] = translate_core.translation_for_entry(entry.id, entry.feed_id)
+    # ★ 正文翻译（逐片对照）：gating 与标题同源（feed 开了翻译才显示按钮）；
+    #   译文层数据与原文 HTML 分开注入，原文层不动、划线锚点零污染。
+    ctx["body_can_translate"] = bodytranslate.feed_has_translation(entry.feed_id)
+    ctx["body_pairs"] = (bodytranslate.pairs_for_entry(entry.id, entry.content or "")
+                         if ctx["body_can_translate"] else [])
+    # ★ 未翻完的半成品（取消/中断/失败）→ 按钮提示「续翻剩余」，点击走续翻而非纯切换显隐
+    ctx["body_trans_partial"] = bool(ctx["body_can_translate"] and
+                                     bodytranslate.is_partial(entry.id, entry.content or ""))
     # ★ 「知识库里讲这个的页」（2026-11-16 晚）：本地判据、零模型、只读。
     #   放在 `annotate_html` **之前**——那一步会把 `<mark>` 塞进正文，虽然剥标签
     #   后不影响判断，但让判据吃原始文本更干净（也不会受划线位置影响）。
@@ -522,6 +581,25 @@ def hx_entry_detail(request, entry_id):
     except Exception as exc:  # noqa: BLE001
         log.warning("读取划线/批注失败 entry=%s: %s", entry_id, exc)
         ctx["marks"] = {"highlights": [], "annotations": [], "err": ""}
+    # ★ 逐片对照：译文插到对应原文块后（真正"在一起"）。放在 annotate 之后，
+    #   回填流此时只有原文；markrender._stream 另跳过 data-trans 做双保险。
+    #   失败不拖垮正文（译文是增值）：还原为已回填高亮的原文即可。
+    if ctx.get("body_can_translate"):
+        try:
+            ctx["entry"].content = bodytranslate.interleave_into_html(
+                ctx["entry"].content, entry.id, entry.content or "", enabled=True)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("正文译文穿插失败 entry=%s: %s", entry_id, exc)
+    # ★ 译文段上的划线/批注：必须在穿插**之后**回填（译文块此时才存在）。
+    #   锚点是「段号 + 段内偏移」而不是全文偏移 —— 译文长度会随重翻变，
+    #   用全文坐标一定会漂。落不了位（译文重翻过）的进 undisplayed，记录不丢。
+    if ctx.get("marks"):
+        try:
+            from core import marks as marks_core
+            ctx["entry"].content = marks_core.annotate_trans_html(
+                ctx["entry"].content, ctx["marks"], ctx["marks_undisplayed"])
+        except Exception as exc:  # noqa: BLE001  增值功能，失败不影响正文
+            log.warning("译文划线回填失败 entry=%s: %s", entry_id, exc)
     return render(request, "reader/_entry_detail.html", ctx)
 
 
@@ -733,6 +811,27 @@ def hx_star(request, entry_id):
         if starred:
             signals_core.record(entry, "star")
     return render(request, "reader/_star.html", {"entry_id": entry_id, "starred": starred})
+
+
+@require_POST
+def title_strategy(request):
+    """开 / 关某个 feed 的「标题策略」（正文 → 纯文本标题）。
+
+    ★ 响应约定与 app.js::postForm 一致：{ok, ...}。
+    ★ 纯本地数据：写 `FeedTitleStrategy`，不碰 Miniflux、不进下游链路。
+    """
+    feed_id = _int_arg(request, "feed", "feed_id")
+    if not feed_id:
+        return JsonResponse({"ok": False, "error": "feed 非法"}, status=400)
+    action = (request.POST.get("action") or "").strip().lower()
+    if action not in ("on", "off"):
+        return JsonResponse({"ok": False, "error": "action 必须是 on / off"}, status=400)
+    try:
+        res = titlestrategy_core.set_enabled(feed_id, action == "on")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("标题策略开关失败 feed=%s：%s", feed_id, exc)
+        return JsonResponse({"ok": False, "error": f"保存失败：{exc}"}, status=500)
+    return JsonResponse(res)
 
 
 def icon(request, feed_id):
