@@ -15,12 +15,12 @@
   <div class="entry-line">
     {% include "reader/_star.html" with entry_id=row.entry.id starred=row.entry.starred %}
     {% if reading_mode == "accordion" %}
-    <div class="entry-head" hx-post="/hx/entry/{{ row.entry.id }}?{{ qs }}"
+    <div class="entry-head" hx-post="/hx/entry/{{ row.entry.id }}?{{ detail_qs }}"
          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
          hx-target="#detail-{{ row.entry.id }}" hx-swap="innerHTML">
     {% else %}
     {# 覆盖式：点击由 app.js 处理，正文渲染进 #reader-pane（同一条 /hx/entry 链路，仍是 POST） #}
-    <div class="entry-head" data-open-detail="{{ row.entry.id }}" data-open-qs="{{ qs }}">
+    <div class="entry-head" data-open-detail="{{ row.entry.id }}" data-open-qs="{{ detail_qs }}">
     {% endif %}
       {% if pinned %}{% comment %}
         ★ 这一行**不属于当前列表**（它在最近 ENTRY_WINDOW 条之外），是深链

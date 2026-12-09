@@ -2233,6 +2233,14 @@
     window.fetchFull(b.getAttribute("data-fetch-full"), b);
   });
 
+  /* 列表整块换掉（点左侧分类 / 改筛选 / 刷新）：覆盖层里那篇属于旧列表，
+     必须一起收起。否则点分类时列表在覆盖层后面悄悄换了，人看到的还是全文
+     ——「点了分类没反应」（2026-12-09 用户报）。用 beforeSwap 先藏再换。 */
+  document.body.addEventListener("htmx:beforeSwap", function (evt) {
+    var t = evt.detail && evt.detail.target;
+    if (t && t.id === "entry-list") hideReader();
+  });
+
   /* 覆盖层渲染完成：同步行状态（与手风琴 afterSwap 同一口径：行变灰、data-unread=0）。
      树的 OOB 刷新由 htmx 自己换；这里只管列表行。 */
   document.body.addEventListener("htmx:afterSwap", function (evt) {

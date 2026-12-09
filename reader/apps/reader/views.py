@@ -423,6 +423,11 @@ def _tree_context(request, filters) -> dict:
         "tree": tree,
         "filters": filters,
         "qs": _query_without(filters, "sel"),
+        # ★ 详情请求专用的查询串（2026-12-09）：**带 sel**。行上的 qs 去掉 sel
+        #   是为了行级动作（标已读 / 星标）不重复携带范围；但详情的 OOB 刷树要靠
+        #   sel 才知道高亮哪个分类 —— 缺了它，从「少数派」点进文章，树会跳回
+        #   「全部文章」。所以详情链接单独用这一份。
+        "detail_qs": _query_without(filters),
         # ★ 侧栏跳转专用的查询串（2026-12-05）：**不带 status**。
         #   树链接若原样继承当前 status，从「所有文章」点进一个分类还是 all，
         #   "默认未读"就只能在刷新后生效。这里只保留 q / levels —— 搜到一半
@@ -513,6 +518,7 @@ def hx_row(request, entry_id):
     return render(request, "reader/_row.html", {
         "row": row,
         "qs": _query_without(filters, "sel"),
+        "detail_qs": _query_without(filters),
         "single_feed": _scope(filters["sel"])[0] == "feed",
         "pinned": not local,
         # 徽标文案里要写「只显示最近 N 条」，N 与列表用的是同一个设置
