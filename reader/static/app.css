@@ -256,7 +256,9 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 }
 .reader-pane[hidden] { display: none; }
 .reader-pane .detail {
-  max-width: 820px;
+  /* 用百分比而不是固定 820px：浏览器缩放改变 CSS 视口宽度时，正文占阅读区的
+     比例保持不变（125% 下约 66% 是用户确认最舒服的比例）；窄屏用 680px 兜底。 */
+  max-width: max(66%, 680px);
   margin: 0 auto;
   padding: 22px 28px 56px;
 }
@@ -666,7 +668,7 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   padding: 2px 8px;
   color: var(--muted);
 }
-.detail-title { font-size: 20px; font-weight: 600; margin: 6px 0 12px; }
+.detail-title { font-size: 28px; line-height: 1.35; font-weight: 600; margin: 6px 0 14px; }
 .detail-orig-title {
   display: block;
   margin-top: 4px;
@@ -677,6 +679,13 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 .detail-content { font-size: 18px; line-height: 1.75; overflow-wrap: break-word; }
+/* 正文内标题统一压在主标题（28px）之下，形成层级；不加 !important，源自带字号保持原样 */
+.detail-content h1, .detail-content h2, .detail-content h3,
+.detail-content h4, .detail-content h5, .detail-content h6 { line-height: 1.4; }
+.detail-content h1 { font-size: 1.5em; }
+.detail-content h2 { font-size: 1.25em; }
+.detail-content h3 { font-size: 1.1em; }
+.detail-content h4, .detail-content h5, .detail-content h6 { font-size: 1em; }
 .detail-content img { max-width: 100%; height: auto !important; }
 .detail-content a { color: var(--accent); }
 
