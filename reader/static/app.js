@@ -4534,3 +4534,116 @@
     locateFromUrl();
   }
 })();
+
+
+/* ---------------- 阅读排版（Aa 浮层，2026-12-09） ----------------
+   字号 / 行距 / 每行字数 / 左右留白，实时预览，偏好按设备存 localStorage。
+   实现方式：写 :root 的 --read-* 变量（CSS 里 .detail-content / .reader-pane .detail
+   消费），宽度 = 每行字数 × 字号 + 两侧留白，字号一变宽度自动跟着算。
+   ★ 按钮在 detail 里会被 htmx 整体替换，所以用事件委托，浮层只建一次挂在 body。 */
+(function () {
+  var KEY = "diting.typo";
+  var DEF = { size: 18, leading: 1.75, chars: 37, pad: 28 };
+  var st = { size: DEF.size, leading: DEF.leading, chars: DEF.chars, pad: DEF.pad };
+  try {
+    var raw = localStorage.getItem(KEY);
+    if (raw) {
+      var saved = JSON.parse(raw);
+      if (saved && typeof saved === "object") {
+        for (var k in DEF) if (isFinite(saved[k])) st[k] = +saved[k];
+      }
+    }
+  } catch (e) {}
+
+  var root = document.documentElement;
+  function clampAll() {
+    st.size = Math.min(26, Math.max(14, Math.round(st.size)));
+    st.leading = Math.min(2.2, Math.max(1.4, Math.round(st.leading * 20) / 20));
+    st.chars = Math.min(60, Math.max(24, Math.round(st.chars)));
+    st.pad = Math.min(100, Math.max(0, Math.round(st.pad)));
+  }
+  function apply() {
+    clampAll();
+    root.style.setProperty("--read-size", st.size + "px");
+    root.style.setProperty("--read-leading", String(st.leading));
+    root.style.setProperty("--read-pad", st.pad + "px");
+    root.style.setProperty("--read-width", (st.chars * st.size + st.pad * 2) + "px");
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {}
+  }
+  function fmt(k) {
+    return k === "size" ? st.size + "px"
+      : k === "leading" ? st.leading.toFixed(2)
+      : k === "chars" ? st.chars + " 字"
+      : st.pad + "px";
+  }
+
+  var pop = null, fields = {};
+  function build() {
+    pop = document.createElement("div");
+    pop.className = "typo-pop";
+    pop.hidden = true;
+    pop.innerHTML = [
+      '<div class="typo-title">阅读排版</div>',
+      '<div class="typo-row"><label>字号</label><input type="range" min="14" max="26" step="1" data-k="size"><output></output></div>',
+      '<div class="typo-row"><label>行距</label><input type="range" min="1.4" max="2.2" step="0.05" data-k="leading"><output></output></div>',
+      '<div class="typo-row"><label>每行字数</label><input type="range" min="24" max="60" step="1" data-k="chars"><output></output></div>',
+      '<div class="typo-row"><label>左右留白</label><input type="range" min="0" max="100" step="2" data-k="pad"><output></output></div>',
+      '<div class="typo-foot"><button type="button" data-typo-reset>恢复默认</button></div>'
+    ].join("");
+    document.body.appendChild(pop);
+    Array.prototype.forEach.call(pop.querySelectorAll("input[data-k]"), function (input) {
+      var k = input.getAttribute("data-k");
+      fields[k] = { input: input, out: input.parentNode.querySelector("output") };
+      input.addEventListener("input", function () {
+        st[k] = parseFloat(input.value);
+        apply();
+        sync();
+        save();
+      });
+    });
+    pop.querySelector("[data-typo-reset]").addEventListener("click", function (e) {
+      e.stopPropagation();
+      st.size = DEF.size; st.leading = DEF.leading; st.chars = DEF.chars; st.pad = DEF.pad;
+      apply(); sync(); save();
+    });
+    pop.addEventListener("click", function (e) { e.stopPropagation(); });
+    sync();
+  }
+  function sync() {
+    for (var k in fields) {
+      fields[k].input.value = st[k];
+      fields[k].out.textContent = fmt(k);
+    }
+  }
+  function place(btn) {
+    var r = btn.getBoundingClientRect();
+    pop.style.top = Math.round(r.bottom + 6) + "px";
+    pop.style.right = Math.round(window.innerWidth - r.right) + "px";
+    pop.style.left = "auto";
+  }
+  function toggle(btn) {
+    if (!pop) build();
+    var willOpen = pop.hidden;
+    pop.hidden = !willOpen;
+    if (willOpen) { place(btn); sync(); }
+  }
+
+  apply();
+
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("[data-typo-toggle]") : null;
+    if (btn) { e.preventDefault(); toggle(btn); return; }
+    if (pop && !pop.hidden && !pop.contains(e.target)) pop.hidden = true;
+  });
+
+  /* capture 阶段拦 Esc：浮层开着时只关浮层，不连带把正文也关掉 */
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && pop && !pop.hidden) {
+      e.stopPropagation();
+      e.preventDefault();
+      pop.hidden = true;
+    }
+  }, true);
+})();

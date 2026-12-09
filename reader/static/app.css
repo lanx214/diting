@@ -7,6 +7,11 @@
   --accent: #185fa5;
   --warn: #a32d2d;
   --unread: #23231f;
+  /* 阅读排版（Aa 浮层）：默认值与旧版观感一致，localStorage 里存了偏好就用用户的 */
+  --read-size: 18px;
+  --read-leading: 1.75;
+  --read-width: 722px;   /* 每行字数 × 字号 + 两侧留白，由 JS 换算 */
+  --read-pad: 28px;
 }
 
 * { box-sizing: border-box; }
@@ -256,15 +261,15 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 }
 .reader-pane[hidden] { display: none; }
 .reader-pane .detail {
-  /* 用百分比而不是固定 820px：浏览器缩放改变 CSS 视口宽度时，正文占阅读区的
-     比例保持不变（125% 下约 66% 是用户确认最舒服的比例）；窄屏用 680px 兜底。 */
-  max-width: max(66%, 680px);
+  /* 宽度由「每行字数 × 字号 + 两侧留白」换算成 px（Aa 浮层控制）；
+     窄屏自动不超过容器宽度。 */
+  max-width: min(100%, var(--read-width));
   margin: 0 auto;
-  padding: 22px 28px 56px;
+  padding: 22px var(--read-pad) 56px;
 }
 /* .detail-foot 原为行内手风琴设计（负 margin 抵消 .entry-detail 的 20px 内边距），
    进阅读层后按本层的内边距重算，否则会横向溢出。 */
-.reader-pane .detail-foot { margin: 18px -28px 0; }
+.reader-pane .detail-foot { margin: 18px calc(-1 * var(--read-pad)) 0; }
 .reader-pane-loading {
   padding: 48px 20px;
   text-align: center;
@@ -678,7 +683,7 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.detail-content { font-size: 18px; line-height: 1.75; overflow-wrap: break-word; }
+.detail-content { font-size: var(--read-size); line-height: var(--read-leading); overflow-wrap: break-word; }
 /* 正文内标题统一压在主标题（28px）之下，形成层级；不加 !important，源自带字号保持原样 */
 .detail-content h1, .detail-content h2, .detail-content h3,
 .detail-content h4, .detail-content h5, .detail-content h6 { line-height: 1.4; }
@@ -2561,3 +2566,26 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
   /* 宽表格（清单页/设置页）先保证不撑破版面 */
   .grid { display: block; overflow-x: auto; }
 }
+
+
+/* ---------------- 阅读排版浮层（Aa，2026-12-09） ----------------
+   细节：四行滑块 + 恢复默认；数值实时写到 :root 的 --read-* 变量，
+   所以覆盖式与手风琴共用字号/行距，宽度只作用于覆盖式阅读层。 */
+.typo-pop {
+  position: fixed; z-index: 40; width: 258px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.14); padding: 12px 14px 10px;
+  font-size: 12px; color: var(--text);
+}
+.typo-pop[hidden] { display: none; }
+.typo-title { font-weight: 600; margin-bottom: 8px; }
+.typo-row { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+.typo-row label { flex: 0 0 58px; color: var(--muted); }
+.typo-row input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+.typo-row output { flex: 0 0 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.typo-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); text-align: right; }
+.typo-foot button {
+  border: 1px solid var(--line); border-radius: 6px; background: #fff;
+  color: var(--muted); font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+}
+.typo-foot button:hover { color: var(--accent); border-color: var(--accent); }
