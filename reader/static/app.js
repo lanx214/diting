@@ -412,14 +412,51 @@
       return;
     }
     var grew = (r.after || 0) > (r.before || 0);
-    window.toast("已抓取全文" + (grew ? "（" + r.before + " → " + r.after + " 字）" : "")
-                 + "，展开即可阅读", 6000);
+    var delta = grew ? "（" + r.before + " → " + r.after + " 字）" : "";
+    /* 覆盖式阅读层正开着这篇：原地重渲染（服务端权威正文），不让人再展开一次。 */
+    var pane = document.getElementById("reader-pane");
+    if (pane && !pane.hidden && String(pane.dataset.entryId) === String(id)
+        && typeof htmx !== "undefined") {
+      window.toast("已抓取全文" + delta + "，已刷新正文", 6000);
+      window.openReader(String(id), pane.dataset.qs || "");
+      return;
+    }
+    window.toast("已抓取全文" + delta + "，展开即可阅读", 6000);
     var detail = document.getElementById("detail-" + id);
     if (detail && !detail.hidden && window.htmx) {
       var head = detail.closest(".entry-row").querySelector(".entry-head");
       if (head) window.htmx.trigger(head, "click");   // 重发展开 → 换正文
     }
   }
+
+  /* ★ G2：阅读区「抓全文」按钮与右键菜单共用这一条链路。
+     覆盖前二次确认由后端 need_confirm 统一判（已抓过 / 有划线锚点），confirm=1 重发。 */
+  var ffBusy = {};
+  window.fetchFull = function (id, btn) {
+    id = String(id);
+    if (ffBusy[id]) return;
+    ffBusy[id] = true;
+    var oldText = "";
+    if (btn) {
+      oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "抓取中…";
+    }
+    var restore = function () {
+      ffBusy[id] = false;
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+    };
+    window.toast("正在抓取全文，源站较慢可能要几十秒…", 120000);
+    postForm("/hx/fetch-full/" + encodeURIComponent(id), {}).then(function (r) {
+      if (r && r.need_confirm) {
+        if (!confirm(r.msg)) { window.toast("已取消抓取", 3000); return; }
+        return postForm("/hx/fetch-full/" + encodeURIComponent(id),
+                        { confirm: "1" }).then(function (r2) { ffDone(id, r2); });
+      }
+      ffDone(id, r);
+    }).catch(function () { window.toast("抓取请求失败，请重试", 6000); })
+      .then(restore, restore);
+  };
 
   function trPump() {
     if (trPumping || !trQueue.length) return;
@@ -513,19 +550,8 @@
          多篇不再被「已有任务在跑」直接拒绝，也不再每篇整页 reload。 */
       trEnqueue(item.ids);
     } else if (item.act === "fetch-full") {
-      /* ★ 抓取全文：Miniflux 同步打源站（慢站几十秒），长 toast。
-         覆盖前二次确认由后端 need_confirm 统一判（已抓过 / 有划线锚点），
-         confirm=1 重发 —— 与日报重跑同契约，后端权威。 */
-      var ffId = item.ids;
-      window.toast("正在抓取全文，源站较慢可能要几十秒…", 120000);
-      postForm("/hx/fetch-full/" + encodeURIComponent(ffId), {}).then(function (r) {
-        if (r && r.need_confirm) {
-          if (!confirm(r.msg)) { window.toast("已取消抓取", 3000); return; }
-          return postForm("/hx/fetch-full/" + encodeURIComponent(ffId),
-                          { confirm: "1" }).then(function (r2) { ffDone(ffId, r2); });
-        }
-        ffDone(ffId, r);
-      }).catch(function () { window.toast("抓取请求失败，请重试", 6000); });
+      /* ★ 与阅读区「抓全文」按钮共用 fetchFull（G2）：确认契约、收尾都只写一份。 */
+      window.fetchFull(item.ids);
     } else if (item.act === "refresh") {
       // ★ 右键刷新与工具栏刷新走同一条链路（后台任务 + 轮询 + 重绘树）
       startRefresh({ sel: item.scope });
@@ -2176,6 +2202,7 @@
     var csrf = (list && list.dataset && list.dataset.csrf) || "";
     pane.hidden = false;
     pane.dataset.entryId = id;
+    pane.dataset.qs = qs || "";
     pane.scrollTop = 0;
     pane.innerHTML = '<div class="reader-pane-loading">正在打开…</div>';
     readerMarkSelected(id, true);
@@ -2195,6 +2222,15 @@
     evt.preventDefault();
     window.openReader(head.getAttribute("data-open-detail"),
                       head.getAttribute("data-open-qs") || "");
+  });
+
+  /* 阅读区「抓全文」按钮（G2）：与右键菜单同一条 fetchFull 链路。 */
+  document.addEventListener("click", function (evt) {
+    var b = evt.target.closest ? evt.target.closest("[data-fetch-full]") : null;
+    if (!b) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    window.fetchFull(b.getAttribute("data-fetch-full"), b);
   });
 
   /* 覆盖层渲染完成：同步行状态（与手风琴 afterSwap 同一口径：行变灰、data-unread=0）。

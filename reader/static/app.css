@@ -606,6 +606,25 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
 .orig-btn .orig-mark { margin-left: 3px; }
 .orig-btn:hover { border-color: var(--accent); background: #eef4fb; }
 
+/* 「抓全文」（G2）：与「原文」同款胶囊，弱化为次要动作（灰字，hover 才变蓝）。
+   与右键菜单的「抓取全文」共用同一条后端链路（need_confirm 契约不变）。 */
+.fetch-full {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fetch-full:hover { border-color: var(--accent); color: var(--accent); background: #eef4fb; }
+.fetch-full:disabled { opacity: .55; cursor: default; }
+
 /* inline + padding/margin 互相抵消：布局像素不变，但命中区向四周各外扩几 px。
    （inline 的竖向 padding 不参与行高计算，所以不会把标题行距顶开。） */
 .orig-title {
