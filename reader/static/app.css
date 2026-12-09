@@ -2618,6 +2618,9 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
 /* 标题完整显示（不再两行截断）；长短不齐由网格行自然对齐。 */
 .card-title { margin: 0; font-size: 15px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
 .card.is-unread .card-title { font-weight: 700; }
+/* 已读变灰：与列表口径一致——标题转灰、悬停回到正文色。 */
+.card:not(.is-unread) .card-title { color: var(--muted); }
+.card:not(.is-unread):hover .card-title { color: var(--text); }
 .card-summary { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .card-acts { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 2px; }
 .card-acts .star-btn { position: static; }
