@@ -4537,7 +4537,7 @@
 
 
 /* ---------------- 阅读排版（Aa 浮层，2026-12-09） ----------------
-   字号 / 行距 / 每行字数 / 左右留白，实时预览，偏好按设备存 localStorage。
+   字号 / 行距 / 每行字数，实时预览，偏好按设备存 localStorage。
    实现方式：写 :root 的 --read-* 变量（CSS 里 .detail-content / .reader-pane .detail
    消费），宽度 = 每行字数 × 字号 + 两侧留白，字号一变宽度自动跟着算。
    ★ 按钮在 detail 里会被 htmx 整体替换，所以用事件委托，浮层只建一次挂在 body。 */
@@ -4550,7 +4550,9 @@
     if (raw) {
       var saved = JSON.parse(raw);
       if (saved && typeof saved === "object") {
-        for (var k in DEF) if (isFinite(saved[k])) st[k] = +saved[k];
+        ["size", "leading", "chars"].forEach(function (k) {
+          if (isFinite(saved[k])) st[k] = +saved[k];
+        });
       }
     }
   } catch (e) {}
@@ -4575,8 +4577,7 @@
   function fmt(k) {
     return k === "size" ? st.size + "px"
       : k === "leading" ? st.leading.toFixed(2)
-      : k === "chars" ? st.chars + " 字"
-      : st.pad + "px";
+      : st.chars + " 字";
   }
 
   var pop = null, fields = {};
@@ -4589,7 +4590,6 @@
       '<div class="typo-row"><label>字号</label><input type="range" min="14" max="26" step="1" data-k="size"><output></output></div>',
       '<div class="typo-row"><label>行距</label><input type="range" min="1.4" max="2.2" step="0.05" data-k="leading"><output></output></div>',
       '<div class="typo-row"><label>每行字数</label><input type="range" min="24" max="60" step="1" data-k="chars"><output></output></div>',
-      '<div class="typo-row"><label>左右留白</label><input type="range" min="0" max="100" step="2" data-k="pad"><output></output></div>',
       '<div class="typo-foot"><button type="button" data-typo-reset>恢复默认</button></div>'
     ].join("");
     document.body.appendChild(pop);
