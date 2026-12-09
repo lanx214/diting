@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
   <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
   <meta name="theme-color" content="#185fa5">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
   <script src="/static/vendor/htmx.min.js"></script>
 </head>
 <body>
@@ -113,6 +113,6 @@
   <div id="toast" class="toast" hidden></div>
   {# 柱图 hover 明细：fixed 浮层，避免被 .bars 的 overflow 裁掉 #}
   <div id="bar-tip" class="bar-tip-pop" hidden></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ asset_v }}"></script>
 </body>
 </html>

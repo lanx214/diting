@@ -271,6 +271,11 @@ class MinifluxDataSource(DataSource):
         if published_at and created_at and \
                 published_at > timezone.now() + _FUTURE_GRACE:
             published_at = created_at
+        enclosures = [
+            {"url": enc["url"], "mime_type": enc.get("mime_type") or ""}
+            for enc in (raw.get("enclosures") or [])
+            if isinstance(enc, dict) and enc.get("url")
+        ]
         return Entry(
             id=int(raw["id"]),
             feed_id=int(raw.get("feed_id") or feed.get("id") or 0),
@@ -284,6 +289,7 @@ class MinifluxDataSource(DataSource):
             author=raw.get("author") or "",
             reading_time=int(raw.get("reading_time") or 0),
             content=raw.get("content") or "",
+            enclosures=enclosures,
         )
 
     def list_entries(self, *, feed_id=None, category_id=None, status="all",

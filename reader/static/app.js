@@ -412,14 +412,51 @@
       return;
     }
     var grew = (r.after || 0) > (r.before || 0);
-    window.toast("已抓取全文" + (grew ? "（" + r.before + " → " + r.after + " 字）" : "")
-                 + "，展开即可阅读", 6000);
+    var delta = grew ? "（" + r.before + " → " + r.after + " 字）" : "";
+    /* 覆盖式阅读层正开着这篇：原地重渲染（服务端权威正文），不让人再展开一次。 */
+    var pane = document.getElementById("reader-pane");
+    if (pane && !pane.hidden && String(pane.dataset.entryId) === String(id)
+        && typeof htmx !== "undefined") {
+      window.toast("已抓取全文" + delta + "，已刷新正文", 6000);
+      window.openReader(String(id), pane.dataset.qs || "");
+      return;
+    }
+    window.toast("已抓取全文" + delta + "，展开即可阅读", 6000);
     var detail = document.getElementById("detail-" + id);
     if (detail && !detail.hidden && window.htmx) {
       var head = detail.closest(".entry-row").querySelector(".entry-head");
       if (head) window.htmx.trigger(head, "click");   // 重发展开 → 换正文
     }
   }
+
+  /* ★ G2：阅读区「抓全文」按钮与右键菜单共用这一条链路。
+     覆盖前二次确认由后端 need_confirm 统一判（已抓过 / 有划线锚点），confirm=1 重发。 */
+  var ffBusy = {};
+  window.fetchFull = function (id, btn) {
+    id = String(id);
+    if (ffBusy[id]) return;
+    ffBusy[id] = true;
+    var oldText = "";
+    if (btn) {
+      oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "抓取中…";
+    }
+    var restore = function () {
+      ffBusy[id] = false;
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+    };
+    window.toast("正在抓取全文，源站较慢可能要几十秒…", 120000);
+    postForm("/hx/fetch-full/" + encodeURIComponent(id), {}).then(function (r) {
+      if (r && r.need_confirm) {
+        if (!confirm(r.msg)) { window.toast("已取消抓取", 3000); return; }
+        return postForm("/hx/fetch-full/" + encodeURIComponent(id),
+                        { confirm: "1" }).then(function (r2) { ffDone(id, r2); });
+      }
+      ffDone(id, r);
+    }).catch(function () { window.toast("抓取请求失败，请重试", 6000); })
+      .then(restore, restore);
+  };
 
   function trPump() {
     if (trPumping || !trQueue.length) return;
@@ -513,19 +550,8 @@
          多篇不再被「已有任务在跑」直接拒绝，也不再每篇整页 reload。 */
       trEnqueue(item.ids);
     } else if (item.act === "fetch-full") {
-      /* ★ 抓取全文：Miniflux 同步打源站（慢站几十秒），长 toast。
-         覆盖前二次确认由后端 need_confirm 统一判（已抓过 / 有划线锚点），
-         confirm=1 重发 —— 与日报重跑同契约，后端权威。 */
-      var ffId = item.ids;
-      window.toast("正在抓取全文，源站较慢可能要几十秒…", 120000);
-      postForm("/hx/fetch-full/" + encodeURIComponent(ffId), {}).then(function (r) {
-        if (r && r.need_confirm) {
-          if (!confirm(r.msg)) { window.toast("已取消抓取", 3000); return; }
-          return postForm("/hx/fetch-full/" + encodeURIComponent(ffId),
-                          { confirm: "1" }).then(function (r2) { ffDone(ffId, r2); });
-        }
-        ffDone(ffId, r);
-      }).catch(function () { window.toast("抓取请求失败，请重试", 6000); });
+      /* ★ 与阅读区「抓全文」按钮共用 fetchFull（G2）：确认契约、收尾都只写一份。 */
+      window.fetchFull(item.ids);
     } else if (item.act === "refresh") {
       // ★ 右键刷新与工具栏刷新走同一条链路（后台任务 + 轮询 + 重绘树）
       startRefresh({ sel: item.scope });
@@ -1253,7 +1279,8 @@
       if (!url) { window.toast("这条没有原文链接", 1600); return; }
       e.preventDefault();
       e.stopPropagation();
-      window.open(url, "_blank");
+      /* window.open 被弹窗拦截器挡掉时不应连带跳过标已读 */
+      try { window.open(url, "_blank"); } catch (err) { /* 忽略 */ }
       markRowRead(row);
       return;
     }
@@ -2139,12 +2166,126 @@
   });
 
   window.closeDetail = function (btn) {
+    var pane = btn.closest ? btn.closest(".reader-pane") : null;
+    if (pane) { hideReader(); return; }
     var detail = btn.closest(".entry-detail");
     if (detail) {
       detail.hidden = true;
       detail.innerHTML = "";
     }
   };
+
+  /* ---------------- 覆盖式阅读（reading_mode=overlay，2026-12-09） ----------------
+     ★ 链路复用：正文仍走 POST /hx/entry/<id>（展开即标已读、树 OOB 刷新、
+       翻译 / 划线 / 抓全文全部原样工作），只是把 target 换成 #reader-pane。
+     ★ 列表不重建：关闭只是把覆盖层藏起来，滚动位置、筛选、行状态都留在原地。 */
+  function readerPane() { return document.getElementById("reader-pane"); }
+
+  function readerMarkSelected(id, on) {
+    var row = document.getElementById("row-" + id);
+    if (row) row.classList.toggle("is-selected", !!on);
+  }
+
+  /* 打开后立刻关（Esc / ✕）时，正文响应还在路上；hideReader 会清掉
+     dataset.entryId，于是 afterSwap 找不到这条、行状态不翻 —— 服务端已标
+     已读、界面却还显示未读（2026-12-09 用户报「打开-已读好像还没通」）。
+     单独留一个 pendingEntryId，等响应落地后照样把行翻成已读。 */
+  var pendingEntryId = "";
+
+  function hideReader() {
+    var pane = readerPane();
+    if (!pane) return;
+    if (pane.dataset.entryId) readerMarkSelected(pane.dataset.entryId, false);
+    pane.dataset.entryId = "";
+    pane.hidden = true;
+    pane.innerHTML = "";
+  }
+  window.hideReader = hideReader;
+
+  window.openReader = function (id, qs) {
+    var pane = readerPane();
+    if (!pane || !id || typeof htmx === "undefined") return;
+    var list = document.getElementById("entry-list");
+    var csrf = (list && list.dataset && list.dataset.csrf) || "";
+    pane.hidden = false;
+    pane.dataset.entryId = id;
+    pendingEntryId = String(id);
+    pane.dataset.qs = qs || "";
+    pane.scrollTop = 0;
+    pane.innerHTML = '<div class="reader-pane-loading">正在打开…</div>';
+    readerMarkSelected(id, true);
+    htmx.ajax("POST", "/hx/entry/" + encodeURIComponent(id) + "?" + (qs || ""), {
+      target: pane,
+      swap: "innerHTML",
+      headers: csrf ? { "X-CSRFToken": csrf } : {}
+    });
+  };
+
+  /* 点行打开正文（覆盖式）。Shift / Ctrl / Cmd 点击留给多选与开原文语义，不抢。 */
+  document.addEventListener("click", function (evt) {
+    var head = evt.target.closest ? evt.target.closest(".entry-head[data-open-detail]") : null;
+    if (!head) return;
+    if (evt.shiftKey || evt.ctrlKey || evt.metaKey) return;
+    if (document.body.classList.contains("select-mode")) return;
+    evt.preventDefault();
+    window.openReader(head.getAttribute("data-open-detail"),
+                      head.getAttribute("data-open-qs") || "");
+  });
+
+  /* 阅读区「抓全文」按钮（G2）：与右键菜单同一条 fetchFull 链路。 */
+  document.addEventListener("click", function (evt) {
+    var b = evt.target.closest ? evt.target.closest("[data-fetch-full]") : null;
+    if (!b) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    window.fetchFull(b.getAttribute("data-fetch-full"), b);
+  });
+
+  /* 列表整块换掉（点左侧分类 / 改筛选 / 刷新）：覆盖层里那篇属于旧列表，
+     必须一起收起。否则点分类时列表在覆盖层后面悄悄换了，人看到的还是全文
+     ——「点了分类没反应」（2026-12-09 用户报）。用 beforeSwap 先藏再换。 */
+  document.body.addEventListener("htmx:beforeSwap", function (evt) {
+    var t = evt.detail && evt.detail.target;
+    if (t && t.id === "entry-list") hideReader();
+  });
+
+  /* 覆盖层渲染完成：同步行状态（与手风琴 afterSwap 同一口径：行变灰、data-unread=0）。
+     树的 OOB 刷新由 htmx 自己换；这里只管列表行。 */
+  document.body.addEventListener("htmx:afterSwap", function (evt) {
+    var t = evt.detail && evt.detail.target;
+    if (!t || t.id !== "reader-pane") return;
+    var id = t.dataset.entryId || pendingEntryId;
+    if (!id) return;
+    var row = document.getElementById("row-" + id);
+    if (row) {
+      /* 与手风琴口径一致：data-unread / .is-unread / ✓ 钮三者一起翻。
+         只翻前两个会让卡片上的 ✓ 仍显示"未读"，看起来像没标已读（2026-12-09 用户报）。 */
+      applyReadState(row, false);
+      /* 已经关掉的层不再加选中高亮，否则列表里会留一条蓝条。 */
+      if (!t.hidden) row.classList.add("is-selected");
+    }
+    pendingEntryId = "";
+  });
+
+  /* 打开失败：给出人话并收起加载态的空壳，不留一个永远"正在打开…"的层。 */
+  function readerPaneFailed(evt) {
+    var t = evt.detail && evt.detail.target;
+    if (!t || t.id !== "reader-pane") return;
+    window.toast("打开失败，请重试", 4000);
+    hideReader();
+  }
+  document.body.addEventListener("htmx:responseError", readerPaneFailed);
+  document.body.addEventListener("htmx:sendError", readerPaneFailed);
+
+  /* Esc 关闭阅读层（模态 / 菜单在场时让它们先关）。 */
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var pane = readerPane();
+    if (!pane || pane.hidden) return;
+    var mr = document.getElementById("modal-root");
+    if (mr && mr.children.length) return;
+    hideReader();
+  });
 
   /* ---------------- 深链自动展开：`?open=<条目id>` ----------------
      谁在用：**L3 点名的系统通知**。点击通知打开
@@ -2165,6 +2306,12 @@
   function expandRow(row, id) {
     var head = row.querySelector(".entry-head");
     if (!head) return false;
+    /* 覆盖式：head 带 data-open-detail，直接开阅读层（深链 ?open= 也落在这里）。 */
+    if (head.hasAttribute("data-open-detail")) {
+      window.openReader(head.getAttribute("data-open-detail"),
+                        head.getAttribute("data-open-qs") || "");
+      return true;
+    }
     var detail = row.querySelector(".entry-detail");
     if (detail && !detail.hidden && detail.innerHTML.trim() !== "") return true;  // 已展开，别重复拉
     pendingOpenId = id;
@@ -2378,11 +2525,10 @@
       target.hidden = false;
       var row = target.closest(".entry-row");
       if (row) {
-        row.classList.remove("is-unread");
-        /* ★ 服务端展开时已标已读，但只 OOB 刷了树、没重画这一行 —— 菜单的
-           「标记为未读」按 data-unread 决定是否出现，这里必须同步翻成 0，
-           否则刚读过的那一行右键还是没有反向入口（状态显示与菜单口径分叉）。 */
-        row.setAttribute("data-unread", "0");
+        /* ★ 服务端展开时已标已读，但只 OOB 刷了树、没重画这一行 —— 行状态与
+           ✓ 钮必须同步翻（applyReadState 一起处理 .is-unread / data-unread / ✓），
+           否则刚读过的那一行右键还是没有反向入口、按钮也像没标。 */
+        applyReadState(row, false);
         /* ★ 深链自动展开的收尾：正文插进来之后行变高了，光靠 `#row-` 的锚点
            可能让正文大半落在视口外。这里把该行顶到容器顶部，一整篇都在眼前。
            （只对"通知点进来的那一条"做，正常手点展开不动视线。） */
@@ -4397,4 +4543,117 @@
     aiFromUrl();
     locateFromUrl();
   }
+})();
+
+
+/* ---------------- 阅读排版（Aa 浮层，2026-12-09） ----------------
+   字号 / 行距 / 每行字数，实时预览，偏好按设备存 localStorage。
+   实现方式：写 :root 的 --read-* 变量（CSS 里 .detail-content / .reader-pane .detail
+   消费），宽度 = 每行字数 × 字号 + 两侧留白，字号一变宽度自动跟着算。
+   ★ 按钮在 detail 里会被 htmx 整体替换，所以用事件委托，浮层只建一次挂在 body。 */
+(function () {
+  var KEY = "diting.typo";
+  var DEF = { size: 18, leading: 1.75, chars: 37, pad: 28 };
+  var st = { size: DEF.size, leading: DEF.leading, chars: DEF.chars, pad: DEF.pad };
+  try {
+    var raw = localStorage.getItem(KEY);
+    if (raw) {
+      var saved = JSON.parse(raw);
+      if (saved && typeof saved === "object") {
+        ["size", "leading", "chars"].forEach(function (k) {
+          if (isFinite(saved[k])) st[k] = +saved[k];
+        });
+      }
+    }
+  } catch (e) {}
+
+  var root = document.documentElement;
+  function clampAll() {
+    st.size = Math.min(26, Math.max(14, Math.round(st.size)));
+    st.leading = Math.min(2.2, Math.max(1.4, Math.round(st.leading * 20) / 20));
+    st.chars = Math.min(60, Math.max(24, Math.round(st.chars)));
+    st.pad = Math.min(100, Math.max(0, Math.round(st.pad)));
+  }
+  function apply() {
+    clampAll();
+    root.style.setProperty("--read-size", st.size + "px");
+    root.style.setProperty("--read-leading", String(st.leading));
+    root.style.setProperty("--read-pad", st.pad + "px");
+    root.style.setProperty("--read-width", (st.chars * st.size + st.pad * 2) + "px");
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {}
+  }
+  function fmt(k) {
+    return k === "size" ? st.size + "px"
+      : k === "leading" ? st.leading.toFixed(2)
+      : st.chars + " 字";
+  }
+
+  var pop = null, fields = {};
+  function build() {
+    pop = document.createElement("div");
+    pop.className = "typo-pop";
+    pop.hidden = true;
+    pop.innerHTML = [
+      '<div class="typo-title">阅读排版</div>',
+      '<div class="typo-row"><label>字号</label><input type="range" min="14" max="26" step="1" data-k="size"><output></output></div>',
+      '<div class="typo-row"><label>行距</label><input type="range" min="1.4" max="2.2" step="0.05" data-k="leading"><output></output></div>',
+      '<div class="typo-row"><label>每行字数</label><input type="range" min="24" max="60" step="1" data-k="chars"><output></output></div>',
+      '<div class="typo-foot"><button type="button" data-typo-reset>恢复默认</button></div>'
+    ].join("");
+    document.body.appendChild(pop);
+    Array.prototype.forEach.call(pop.querySelectorAll("input[data-k]"), function (input) {
+      var k = input.getAttribute("data-k");
+      fields[k] = { input: input, out: input.parentNode.querySelector("output") };
+      input.addEventListener("input", function () {
+        st[k] = parseFloat(input.value);
+        apply();
+        sync();
+        save();
+      });
+    });
+    pop.querySelector("[data-typo-reset]").addEventListener("click", function (e) {
+      e.stopPropagation();
+      st.size = DEF.size; st.leading = DEF.leading; st.chars = DEF.chars; st.pad = DEF.pad;
+      apply(); sync(); save();
+    });
+    pop.addEventListener("click", function (e) { e.stopPropagation(); });
+    sync();
+  }
+  function sync() {
+    for (var k in fields) {
+      fields[k].input.value = st[k];
+      fields[k].out.textContent = fmt(k);
+    }
+  }
+  function place(btn) {
+    var r = btn.getBoundingClientRect();
+    pop.style.top = Math.round(r.bottom + 6) + "px";
+    pop.style.right = Math.round(window.innerWidth - r.right) + "px";
+    pop.style.left = "auto";
+  }
+  function toggle(btn) {
+    if (!pop) build();
+    var willOpen = pop.hidden;
+    pop.hidden = !willOpen;
+    if (willOpen) { place(btn); sync(); }
+  }
+
+  apply();
+
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("[data-typo-toggle]") : null;
+    if (btn) { e.preventDefault(); toggle(btn); return; }
+    if (pop && !pop.hidden && !pop.contains(e.target)) pop.hidden = true;
+  });
+
+  /* capture 阶段拦 Esc：浮层开着时只关浮层，不连带把正文也关掉 */
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && pop && !pop.hidden) {
+      e.stopPropagation();
+      e.preventDefault();
+      pop.hidden = true;
+    }
+  }, true);
 })();

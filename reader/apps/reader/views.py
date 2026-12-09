@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from core import clicktrack, httpkit, promptspec
+from core import settingkit
 from core import refreshjob
 from core import signals as signals_core
 from core import translate as translate_core
@@ -111,7 +112,11 @@ def _filters(request) -> dict:
     if status not in ("all", "unread"):
         status = default_status
     q = (request.GET.get("q") or request.POST.get("q") or "").strip()
-    return {"sel": sel, "status": status, "q": q, "levels": _levels_arg(request)}
+    layout = (request.GET.get("layout") or request.POST.get("layout") or "").strip()
+    if layout not in ("list", "mag"):
+        layout = "list"
+    return {"sel": sel, "status": status, "q": q,
+            "levels": _levels_arg(request), "layout": layout}
 
 
 def _int_arg(request, *names):
@@ -153,7 +158,7 @@ def _query_without(filters: dict, *skip) -> str:
     ★ 级别全选时不写 `levels=` —— 让默认态 URL 干净（与旧版 `level=0` 不同）。
     """
     parts = []
-    for key in ("sel", "status", "q", "levels"):
+    for key in ("sel", "status", "q", "levels", "layout"):
         if key in skip:
             continue
         val = filters.get(key)
@@ -161,6 +166,8 @@ def _query_without(filters: dict, *skip) -> str:
             val = _levels_value(val)  # 全选 → ""，下面统一跳过
             if not val:
                 continue
+        elif key == "layout" and val in (None, "", "list"):
+            continue  # 默认列表视图不写进 URL
         elif val in (None, ""):
             continue
         parts.append((key, str(val)))
@@ -422,6 +429,11 @@ def _tree_context(request, filters) -> dict:
         "tree": tree,
         "filters": filters,
         "qs": _query_without(filters, "sel"),
+        # ★ 详情请求专用的查询串（2026-12-09）：**带 sel**。行上的 qs 去掉 sel
+        #   是为了行级动作（标已读 / 星标）不重复携带范围；但详情的 OOB 刷树要靠
+        #   sel 才知道高亮哪个分类 —— 缺了它，从「少数派」点进文章，树会跳回
+        #   「全部文章」。所以详情链接单独用这一份。
+        "detail_qs": _query_without(filters),
         # ★ 侧栏跳转专用的查询串（2026-12-05）：**不带 status**。
         #   树链接若原样继承当前 status，从「所有文章」点进一个分类还是 all，
         #   "默认未读"就只能在刷新后生效。这里只保留 q / levels —— 搜到一半
@@ -453,6 +465,16 @@ def _entries_context(request, filters, nocache=False) -> dict:
         "levels_value": _levels_value(ctx["filters"]["levels"]),
         "mark_choices": MARK_CHOICES,
         "window": settings.ENTRY_WINDOW,
+        # 阅读方式（2026-12-09）：overlay = 正文覆盖列表；accordion = 行内展开。
+        # 行模板据此决定发不发 hx-post（覆盖式由 app.js openReader 走同一条
+        # /hx/entry/<id> 链路，展开即标已读、树 OOB 刷新全部复用）。
+        "reading_mode": settingkit.effective("reading_mode"),
+        # 列表 / 杂志视图（2026-12-09）：layout 走 URL（change 过滤器会带上），
+        # 刷新、深链、树跳转都能保持当前视图。
+        "layout": ctx["filters"]["layout"],
+        "show_mag": ctx["filters"]["layout"] == "mag",
+        "qs_mag": _query_without(dict(ctx["filters"], layout="mag")),
+        "qs_list": _query_without(dict(ctx["filters"], layout="list")),
     })
     return ctx
 
@@ -505,14 +527,23 @@ def hx_row(request, entry_id):
     #   （那会凭空多出「单独打开」标记 + is-pinned class）。深链不带此参数，
     #   行为逐字不变。
     local = request.GET.get("local") == "1"
-    return render(request, "reader/_row.html", {
+    ctx = {
         "row": row,
         "qs": _query_without(filters, "sel"),
+        "detail_qs": _query_without(filters),
         "single_feed": _scope(filters["sel"])[0] == "feed",
         "pinned": not local,
         # 徽标文案里要写「只显示最近 N 条」，N 与列表用的是同一个设置
         "window": settings.ENTRY_WINDOW,
-    })
+        # 深链补行时也要知道当前阅读方式（行模板据此决定 hx 属性 / data-open-detail）
+        "reading_mode": settingkit.effective("reading_mode"),
+        "layout": filters["layout"],
+    }
+    # 杂志视图下列表里是卡片；深链补进来的那一条也得是卡片，否则插进 .cards
+    # 网格会变成一个横条。
+    if filters["layout"] == "mag":
+        return render(request, "reader/_card.html", ctx)
+    return render(request, "reader/_row.html", ctx)
 
 
 @require_POST

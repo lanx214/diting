@@ -12,6 +12,7 @@
     <span id="toolbar-title" class="tb-title">{{ title }}</span></div>
 
   <div class="tb-right">
+    {% include "reader/_layout_switch.html" %}
     <div class="dropdown">
       {% include "reader/_mark_form.html" %}
     </div>
@@ -20,6 +21,7 @@
           hx-push-url="true" hx-sync="this:replace"
           hx-trigger="change, keyup changed delay:400ms from:#id_q, submit">
       <input type="hidden" name="sel" value="{{ filters.sel }}">
+      <input type="hidden" name="layout" value="{{ layout }}">
 
       <!-- 所有 / 未读：整体是一个分段控件，选中的那段带高亮前景，没有独立 switch 按钮 -->
       <div class="seg">
@@ -70,7 +72,11 @@
   </div>
 </div>
 
-<div id="entry-list">
-  {% include "reader/_rows.html" %}
+<div class="list-wrap">
+  <div id="entry-list" data-csrf="{{ csrf_token }}">
+    {% include "reader/_rows.html" %}
+  </div>
+  {# 覆盖式阅读层：位置固定盖住 #entry-list 区域，列表 DOM 不销毁（关闭后滚动与筛选保持原样） #}
+  <div id="reader-pane" class="reader-pane" hidden aria-label="阅读区"></div>
 </div>
 {% endblock %}

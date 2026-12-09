@@ -7,6 +7,11 @@
   --accent: #185fa5;
   --warn: #a32d2d;
   --unread: #23231f;
+  /* 阅读排版（Aa 浮层）：默认值与旧版观感一致，localStorage 里存了偏好就用用户的 */
+  --read-size: 18px;
+  --read-leading: 1.75;
+  --read-width: 722px;   /* 每行字数 × 字号 + 两侧留白，由 JS 换算 */
+  --read-pad: 28px;
 }
 
 * { box-sizing: border-box; }
@@ -239,6 +244,38 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 
 /* ---------------- 右侧 ---------------- */
 .content { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+
+/* 列表区外壳：给覆盖式阅读层提供定位上下文（阅读层只盖列表，不盖工具栏） */
+.list-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
+/* ---------------- 覆盖式阅读（reading_mode=overlay，2026-12-09） ----------------
+   #entry-list 的 DOM 不销毁，正文层绝对定位盖在上面：✕ / Esc 关闭后列表的
+   滚动位置、筛选和已展开状态原样保留。行宽收在 820px 居中，避免整屏宽行。 */
+.reader-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+.reader-pane[hidden] { display: none; }
+.reader-pane .detail {
+  /* 宽度由「每行字数 × 字号 + 两侧留白」换算成 px（Aa 浮层控制）；
+     窄屏自动不超过容器宽度。 */
+  max-width: min(100%, var(--read-width));
+  margin: 0 auto;
+  padding: 22px var(--read-pad) 56px;
+}
+/* .detail-foot 原为行内手风琴设计（负 margin 抵消 .entry-detail 的 20px 内边距），
+   进阅读层后按本层的内边距重算，否则会横向溢出。 */
+.reader-pane .detail-foot { margin: 18px calc(-1 * var(--read-pad)) 0; }
+.reader-pane-loading {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
 
 .toolbar {
   display: flex;
@@ -576,6 +613,25 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
 .orig-btn .orig-mark { margin-left: 3px; }
 .orig-btn:hover { border-color: var(--accent); background: #eef4fb; }
 
+/* 「抓全文」（G2）：与「原文」同款胶囊，弱化为次要动作（灰字，hover 才变蓝）。
+   与右键菜单的「抓取全文」共用同一条后端链路（need_confirm 契约不变）。 */
+.fetch-full {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fetch-full:hover { border-color: var(--accent); color: var(--accent); background: #eef4fb; }
+.fetch-full:disabled { opacity: .55; cursor: default; }
+
 /* inline + padding/margin 互相抵消：布局像素不变，但命中区向四周各外扩几 px。
    （inline 的竖向 padding 不参与行高计算，所以不会把标题行距顶开。） */
 .orig-title {
@@ -617,7 +673,7 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   padding: 2px 8px;
   color: var(--muted);
 }
-.detail-title { font-size: 16px; font-weight: 600; margin: 6px 0 12px; }
+.detail-title { font-size: 28px; line-height: 1.35; font-weight: 600; margin: 6px 0 14px; }
 .detail-orig-title {
   display: block;
   margin-top: 4px;
@@ -627,8 +683,15 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.detail-content { font-size: 14px; line-height: 1.75; overflow-wrap: break-word; }
-.detail-content img { max-width: 100%; }
+.detail-content { font-size: var(--read-size); line-height: var(--read-leading); overflow-wrap: break-word; }
+/* 正文内标题统一压在主标题（28px）之下，形成层级；不加 !important，源自带字号保持原样 */
+.detail-content h1, .detail-content h2, .detail-content h3,
+.detail-content h4, .detail-content h5, .detail-content h6 { line-height: 1.4; }
+.detail-content h1 { font-size: 1.5em; }
+.detail-content h2 { font-size: 1.25em; }
+.detail-content h3 { font-size: 1.1em; }
+.detail-content h4, .detail-content h5, .detail-content h6 { font-size: 1em; }
+.detail-content img { max-width: 100%; height: auto !important; }
 .detail-content a { color: var(--accent); }
 
 /* ---------------- 阅读时的「知识库里讲这个的页」（2026-11-16） ----------------
@@ -2503,3 +2566,63 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
   /* 宽表格（清单页/设置页）先保证不撑破版面 */
   .grid { display: block; overflow-x: auto; }
 }
+
+
+/* ---------------- 阅读排版浮层（Aa，2026-12-09） ----------------
+   细节：四行滑块 + 恢复默认；数值实时写到 :root 的 --read-* 变量，
+   所以覆盖式与手风琴共用字号/行距，宽度只作用于覆盖式阅读层。 */
+.typo-pop {
+  position: fixed; z-index: 40; width: 258px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.14); padding: 12px 14px 10px;
+  font-size: 12px; color: var(--text);
+}
+.typo-pop[hidden] { display: none; }
+.typo-title { font-weight: 600; margin-bottom: 8px; }
+.typo-row { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+.typo-row label { flex: 0 0 58px; color: var(--muted); }
+.typo-row input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+.typo-row output { flex: 0 0 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.typo-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); text-align: right; }
+.typo-foot button {
+  border: 1px solid var(--line); border-radius: 6px; background: #fff;
+  color: var(--muted); font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+}
+.typo-foot button:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ---- 列表 / 杂志视图切换（2026-12-09） ---- */
+.layout-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: #fff; }
+.ls-btn { border: 0; background: none; font: inherit; font-size: 12.5px; padding: 6px 10px; color: var(--muted); cursor: pointer; }
+.ls-btn + .ls-btn { border-left: 1px solid var(--line); }
+.ls-btn.on { background: var(--accent); color: #fff; }
+
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 16px 20px 44px; align-content: start; }
+@media (max-width: 1100px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .cards { grid-template-columns: 1fr; padding: 12px 12px 40px; } }
+.cards .entry-row { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.cards .entry-row:hover { box-shadow: 0 2px 10px rgba(0, 0, 0, .07); }
+.cards .entry-row.is-selected { background: #eef4fb; box-shadow: inset 3px 0 0 var(--accent); }
+/* 封面不再裁切：固定 16:9 框里，同一张图放大模糊铺底，原图 contain 完整显示。 */
+.card-cover { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; background: #f2f1ec; overflow: hidden; flex: 0 0 auto; }
+.card-cover::before { content: ""; position: absolute; inset: -28px; background-image: var(--cover); background-size: cover; background-position: center; filter: blur(22px) brightness(.88); transform: scale(1.1); }
+.card-cover img { position: relative; z-index: 1; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+/* 卡片里的 entry-head 不能沿用列表行的 flex:1 1 auto —— 在纵向 flex 里会被
+   拉高，标题和摘要之间空出一大块（2026-12-09 用户看到"图片位置空白"）。 */
+.cards .entry-head { flex: 0 0 auto; display: block; }
+.card-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 14px; flex: 1 1 auto; }
+.card-meta { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); min-height: 16px; }
+.card-meta .col-feed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70%; }
+.card-meta .col-pin { color: var(--accent); font-size: 11px; white-space: nowrap; }
+/* 时间放行尾：卡片右上角的时间与标题同宽收边，源名长短不再把时间推来推去。 */
+.card-meta .col-time { margin-left: auto; }
+/* 标题完整显示（不再两行截断）；长短不齐由网格行自然对齐。 */
+.card-title { margin: 0; font-size: 15px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+.card.is-unread .card-title { font-weight: 700; }
+/* 已读变灰：与列表口径一致——标题转灰、悬停回到正文色。 */
+.card:not(.is-unread) .card-title { color: var(--muted); }
+.card:not(.is-unread):hover .card-title { color: var(--text); }
+.card-summary { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card-acts { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 2px; }
+.card-acts .star-btn { position: static; }
+.card-acts .card-lv { margin-left: auto; }
+.card-acts .card-lv .lv { margin: 0; }

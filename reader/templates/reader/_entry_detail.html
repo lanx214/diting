@@ -45,6 +45,10 @@
       {% endif %}
       {% endif %}
       {% include "wiki/_ai_trigger.html" with source_type="entry" source_id=entry.id %}
+      <button class="fetch-full typo-toggle" type="button" data-typo-toggle
+              title="阅读排版：字号、行距、每行字数、左右留白">Aa</button>
+      <button class="fetch-full" type="button" data-fetch-full="{{ entry.id }}"
+              title="从源站抓取全文（慢站可能要几十秒；抓过的会先确认是否覆盖）">抓全文</button>
       {% if entry.url %}
       <a class="orig-btn" href="{{ entry.url }}" target="_blank" rel="noopener"
          title="在新标签页打开原文：{{ entry.url }}">原文 ↗</a>

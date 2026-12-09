@@ -1,4 +1,5 @@
 {% load reader_tags %}<div id="toolbar-title" hx-swap-oob="true" class="tb-title">{{ title }}</div>
 <div id="tree" hx-swap-oob="true">{% include "reader/_tree_body.html" %}</div>
 {% include "reader/_mark_form.html" %}
+{% include "reader/_layout_switch.html" with oob=1 %}
 {% include "reader/_rows.html" %}

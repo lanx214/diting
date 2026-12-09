@@ -80,6 +80,9 @@ class Entry:
     author: str = ""
     reading_time: int = 0
     content: str = ""
+    # 源站声明的附件（图片/音频）；杂志视图优先用图片当封面，
+    # 没有附件时退回到正文首图（见 reader_tags.entry_cover）。
+    enclosures: list = field(default_factory=list)
 
     @property
     def unread(self) -> bool:
