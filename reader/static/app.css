@@ -677,7 +677,7 @@ body.select-mode .entry-row .col-title { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 .detail-content { font-size: 14px; line-height: 1.75; overflow-wrap: break-word; }
-.detail-content img { max-width: 100%; }
+.detail-content img { max-width: 100%; height: auto !important; }
 .detail-content a { color: var(--accent); }
 
 /* ---------------- 阅读时的「知识库里讲这个的页」（2026-11-16） ----------------
