@@ -10,7 +10,7 @@
          data-url="{{ row.entry.url }}"
          {% if pinned %}data-pinned="1"{% endif %}>
   {% if cover %}
-  <div class="card-cover">
+  <div class="card-cover" style="--cover:url('{{ cover }}')">
     <img loading="lazy" src="{{ cover }}" alt="" referrerpolicy="no-referrer"
          onerror="this.closest('.card-cover').remove()">
   </div>
@@ -22,8 +22,7 @@
       <span class="col-time">{{ row.entry.published_at|reldt }}</span>
     </div>
     <div class="entry-head" data-open-detail="{{ row.entry.id }}" data-open-qs="{{ detail_qs }}">
-      <h3 class="card-title">
-        {% include "reader/_level_badge.html" with row=row %}
+      <h3 class="card-title" title="{% if row.title_strategy and row.strategy_title %}{{ row.strategy_title }}{% elif row.translation and row.translation.title_zh != row.entry.title %}{{ row.translation.title_zh }}{% else %}{{ row.entry.title }}{% endif %}">
         {% if row.title_strategy and row.strategy_title %}
           {{ row.strategy_title }}
         {% elif row.translation and row.translation.title_zh != row.entry.title %}
@@ -39,6 +38,7 @@
       <button type="button" class="act-btn {% if not row.entry.unread %}on{% endif %}"
               data-act="read" data-entry="{{ row.entry.id }}"
               title="{% if row.entry.unread %}标记为已读{% else %}标记为未读{% endif %}">✓</button>
+      {% if row.rated %}<span class="card-lv">{% include "reader/_level_badge.html" with row=row %}</span>{% endif %}
     </div>
   </div>
 </article>

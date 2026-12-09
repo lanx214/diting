@@ -2250,8 +2250,9 @@
     if (!id) return;
     var row = document.getElementById("row-" + id);
     if (row) {
-      row.classList.remove("is-unread");
-      row.setAttribute("data-unread", "0");
+      /* 与手风琴口径一致：data-unread / .is-unread / ✓ 钮三者一起翻。
+         只翻前两个会让卡片上的 ✓ 仍显示"未读"，看起来像没标已读（2026-12-09 用户报）。 */
+      applyReadState(row, false);
       row.classList.add("is-selected");
     }
   });
@@ -2514,11 +2515,10 @@
       target.hidden = false;
       var row = target.closest(".entry-row");
       if (row) {
-        row.classList.remove("is-unread");
-        /* ★ 服务端展开时已标已读，但只 OOB 刷了树、没重画这一行 —— 菜单的
-           「标记为未读」按 data-unread 决定是否出现，这里必须同步翻成 0，
-           否则刚读过的那一行右键还是没有反向入口（状态显示与菜单口径分叉）。 */
-        row.setAttribute("data-unread", "0");
+        /* ★ 服务端展开时已标已读，但只 OOB 刷了树、没重画这一行 —— 行状态与
+           ✓ 钮必须同步翻（applyReadState 一起处理 .is-unread / data-unread / ✓），
+           否则刚读过的那一行右键还是没有反向入口、按钮也像没标。 */
+        applyReadState(row, false);
         /* ★ 深链自动展开的收尾：正文插进来之后行变高了，光靠 `#row-` 的锚点
            可能让正文大半落在视口外。这里把该行顶到容器顶部，一整篇都在眼前。
            （只对"通知点进来的那一条"做，正常手点展开不动视线。） */
