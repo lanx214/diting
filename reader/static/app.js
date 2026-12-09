@@ -2139,12 +2139,98 @@
   });
 
   window.closeDetail = function (btn) {
+    var pane = btn.closest ? btn.closest(".reader-pane") : null;
+    if (pane) { hideReader(); return; }
     var detail = btn.closest(".entry-detail");
     if (detail) {
       detail.hidden = true;
       detail.innerHTML = "";
     }
   };
+
+  /* ---------------- 覆盖式阅读（reading_mode=overlay，2026-12-09） ----------------
+     ★ 链路复用：正文仍走 POST /hx/entry/<id>（展开即标已读、树 OOB 刷新、
+       翻译 / 划线 / 抓全文全部原样工作），只是把 target 换成 #reader-pane。
+     ★ 列表不重建：关闭只是把覆盖层藏起来，滚动位置、筛选、行状态都留在原地。 */
+  function readerPane() { return document.getElementById("reader-pane"); }
+
+  function readerMarkSelected(id, on) {
+    var row = document.getElementById("row-" + id);
+    if (row) row.classList.toggle("is-selected", !!on);
+  }
+
+  function hideReader() {
+    var pane = readerPane();
+    if (!pane) return;
+    if (pane.dataset.entryId) readerMarkSelected(pane.dataset.entryId, false);
+    pane.dataset.entryId = "";
+    pane.hidden = true;
+    pane.innerHTML = "";
+  }
+  window.hideReader = hideReader;
+
+  window.openReader = function (id, qs) {
+    var pane = readerPane();
+    if (!pane || !id || typeof htmx === "undefined") return;
+    var list = document.getElementById("entry-list");
+    var csrf = (list && list.dataset && list.dataset.csrf) || "";
+    pane.hidden = false;
+    pane.dataset.entryId = id;
+    pane.scrollTop = 0;
+    pane.innerHTML = '<div class="reader-pane-loading">正在打开…</div>';
+    readerMarkSelected(id, true);
+    htmx.ajax("POST", "/hx/entry/" + encodeURIComponent(id) + "?" + (qs || ""), {
+      target: pane,
+      swap: "innerHTML",
+      headers: csrf ? { "X-CSRFToken": csrf } : {}
+    });
+  };
+
+  /* 点行打开正文（覆盖式）。Shift / Ctrl / Cmd 点击留给多选与开原文语义，不抢。 */
+  document.addEventListener("click", function (evt) {
+    var head = evt.target.closest ? evt.target.closest(".entry-head[data-open-detail]") : null;
+    if (!head) return;
+    if (evt.shiftKey || evt.ctrlKey || evt.metaKey) return;
+    if (document.body.classList.contains("select-mode")) return;
+    evt.preventDefault();
+    window.openReader(head.getAttribute("data-open-detail"),
+                      head.getAttribute("data-open-qs") || "");
+  });
+
+  /* 覆盖层渲染完成：同步行状态（与手风琴 afterSwap 同一口径：行变灰、data-unread=0）。
+     树的 OOB 刷新由 htmx 自己换；这里只管列表行。 */
+  document.body.addEventListener("htmx:afterSwap", function (evt) {
+    var t = evt.detail && evt.detail.target;
+    if (!t || t.id !== "reader-pane") return;
+    var id = t.dataset.entryId;
+    if (!id) return;
+    var row = document.getElementById("row-" + id);
+    if (row) {
+      row.classList.remove("is-unread");
+      row.setAttribute("data-unread", "0");
+      row.classList.add("is-selected");
+    }
+  });
+
+  /* 打开失败：给出人话并收起加载态的空壳，不留一个永远"正在打开…"的层。 */
+  function readerPaneFailed(evt) {
+    var t = evt.detail && evt.detail.target;
+    if (!t || t.id !== "reader-pane") return;
+    window.toast("打开失败，请重试", 4000);
+    hideReader();
+  }
+  document.body.addEventListener("htmx:responseError", readerPaneFailed);
+  document.body.addEventListener("htmx:sendError", readerPaneFailed);
+
+  /* Esc 关闭阅读层（模态 / 菜单在场时让它们先关）。 */
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var pane = readerPane();
+    if (!pane || pane.hidden) return;
+    var mr = document.getElementById("modal-root");
+    if (mr && mr.children.length) return;
+    hideReader();
+  });
 
   /* ---------------- 深链自动展开：`?open=<条目id>` ----------------
      谁在用：**L3 点名的系统通知**。点击通知打开
@@ -2165,6 +2251,12 @@
   function expandRow(row, id) {
     var head = row.querySelector(".entry-head");
     if (!head) return false;
+    /* 覆盖式：head 带 data-open-detail，直接开阅读层（深链 ?open= 也落在这里）。 */
+    if (head.hasAttribute("data-open-detail")) {
+      window.openReader(head.getAttribute("data-open-detail"),
+                        head.getAttribute("data-open-qs") || "");
+      return true;
+    }
     var detail = row.querySelector(".entry-detail");
     if (detail && !detail.hidden && detail.innerHTML.trim() !== "") return true;  // 已展开，别重复拉
     pendingOpenId = id;

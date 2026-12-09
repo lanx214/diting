@@ -30,6 +30,11 @@ class Field:
     maximum: float = None
     help: str = ""
     placeholder: str = ""
+    # ★ str 型的枚举下拉（2026-12-09）：[(value, label), …]。设置页渲染成 select，
+    #   校验时只认表里的值 —— 文本输入让人手拼 "overlay " 这种拼写错误很常见。
+    choices: list = dc_field(default_factory=list)
+    # ★ 默认值（str 型用）：.env 与 AppSetting 都没写时取它，而不是 False。
+    default: object = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,13 @@ class Group:
 # ------------------------------------------------------------------ 注册表
 # ★ 顺序即设置页导航顺序。改这里 = 改设置页；读取点用 effective(key) 跟着生效。
 GROUPS = [
+    Group("reading", "阅读", [
+        Field("reading_mode", "打开文章的方式", "str",
+              choices=[("overlay", "覆盖式（正文盖住列表，✕ / Esc 回列表）"),
+                       ("accordion", "行内展开（手风琴）")],
+              default="overlay",
+              help="覆盖式：列表 DOM 不销毁，关闭后滚动位置与筛选保持原样"),
+    ]),
     Group("triage", "分级", [
         Field("triage_enabled", "启用分级", "bool",
               help="关闭后不再自动判定新条目（已有判定保留）"),
@@ -183,8 +195,12 @@ def effective(key: str):
             _cache_set(cache, ck, val)
             return val
     env = getattr(dj_settings, f.key.upper(), None)
-    val = env if env is not None else (
-        _coerce(f, 0) if f.type in ("int", "float") else False)
+    if env is not None:
+        val = env
+    elif f.default is not None:
+        val = f.default
+    else:
+        val = _coerce(f, 0) if f.type in ("int", "float") else False
     _cache_set(cache, ck, val)
     return val
 
@@ -210,6 +226,8 @@ def validate(f: Field, raw) -> tuple:
         elif f.type == "float":
             v = float(s)
         else:
+            if f.choices and s not in [c[0] for c in f.choices]:
+                return False, "只认下面这些值：" + " / ".join(c[0] for c in f.choices)
             if len(s) > 120:
                 return False, "过长（≤120 字符）"
             return True, s

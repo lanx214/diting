@@ -65,6 +65,13 @@
               {% if row.f.type == "bool" %}
                 <input type="checkbox" class="pref-field" data-key="{{ row.f.key }}"
                        onchange="prefsSave(this)" {% if row.value %}checked{% endif %}>
+              {% elif row.f.choices %}
+                <select class="pref-field" data-key="{{ row.f.key }}"
+                        onchange="prefsSave(this)">
+                  {% for val, lab in row.f.choices %}
+                  <option value="{{ val }}" {% if row.value == val %}selected{% endif %}>{{ lab }}</option>
+                  {% endfor %}
+                </select>
               {% elif row.f.type == "int" %}
                 <input type="number" class="pref-field" data-key="{{ row.f.key }}"
                        onchange="prefsSave(this)" step="1"

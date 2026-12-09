@@ -70,7 +70,11 @@
   </div>
 </div>
 
-<div id="entry-list">
-  {% include "reader/_rows.html" %}
+<div class="list-wrap">
+  <div id="entry-list" data-csrf="{{ csrf_token }}">
+    {% include "reader/_rows.html" %}
+  </div>
+  {# 覆盖式阅读层：位置固定盖住 #entry-list 区域，列表 DOM 不销毁（关闭后滚动与筛选保持原样） #}
+  <div id="reader-pane" class="reader-pane" hidden aria-label="阅读区"></div>
 </div>
 {% endblock %}

@@ -240,6 +240,36 @@ ul.children { list-style: none; margin: 0; padding-left: 16px; }
 /* ---------------- 右侧 ---------------- */
 .content { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
 
+/* 列表区外壳：给覆盖式阅读层提供定位上下文（阅读层只盖列表，不盖工具栏） */
+.list-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
+/* ---------------- 覆盖式阅读（reading_mode=overlay，2026-12-09） ----------------
+   #entry-list 的 DOM 不销毁，正文层绝对定位盖在上面：✕ / Esc 关闭后列表的
+   滚动位置、筛选和已展开状态原样保留。行宽收在 820px 居中，避免整屏宽行。 */
+.reader-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+.reader-pane[hidden] { display: none; }
+.reader-pane .detail {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 22px 28px 56px;
+}
+/* .detail-foot 原为行内手风琴设计（负 margin 抵消 .entry-detail 的 20px 内边距），
+   进阅读层后按本层的内边距重算，否则会横向溢出。 */
+.reader-pane .detail-foot { margin: 18px -28px 0; }
+.reader-pane-loading {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .toolbar {
   display: flex;
   align-items: center;

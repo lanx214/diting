@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from core import clicktrack, httpkit, promptspec
+from core import settingkit
 from core import refreshjob
 from core import signals as signals_core
 from core import translate as translate_core
@@ -453,6 +454,10 @@ def _entries_context(request, filters, nocache=False) -> dict:
         "levels_value": _levels_value(ctx["filters"]["levels"]),
         "mark_choices": MARK_CHOICES,
         "window": settings.ENTRY_WINDOW,
+        # 阅读方式（2026-12-09）：overlay = 正文覆盖列表；accordion = 行内展开。
+        # 行模板据此决定发不发 hx-post（覆盖式由 app.js openReader 走同一条
+        # /hx/entry/<id> 链路，展开即标已读、树 OOB 刷新全部复用）。
+        "reading_mode": settingkit.effective("reading_mode"),
     })
     return ctx
 
@@ -512,6 +517,8 @@ def hx_row(request, entry_id):
         "pinned": not local,
         # 徽标文案里要写「只显示最近 N 条」，N 与列表用的是同一个设置
         "window": settings.ENTRY_WINDOW,
+        # 深链补行时也要知道当前阅读方式（行模板据此决定 hx 属性 / data-open-detail）
+        "reading_mode": settingkit.effective("reading_mode"),
     })
 
 
