@@ -146,6 +146,25 @@
                  kind: kind, scope: scopeOf(node, kind) });
   }
 
+  /* ---------------- 阅读模式默认（2026-12-10 需求 3） ----------------
+     ★ 视图与展开**绑死**成一对：列表 = 手风琴、杂志 = 覆盖。旧版两个三态
+       （默认视图 + 展开方式）能拼出「杂志 + 手风琴」这种没人要的组合，
+       还让人设两次 —— 用户明确要求合并成一个选项。
+     ★ 两级生效：源自己的设置 > 所在分类 > 全局。✓ 打在**本级自设**的值上
+       （空串 = 跟随上一级）；生效值括在「跟随」后面，避免「选了跟随却看见
+       杂志视图」的困惑，`src=cat` 时注明是从分类继承来的。
+     ★ 源与分类两种节点共用这一段，只有 followLabel 不同。 */
+  var PREF_LABEL = { list: "列表 + 手风琴", mag: "杂志 + 覆盖" };
+  function pushPrefItems(items, scope, own, eff, src, followLabel) {
+    var follow = (own === "" ? "✓ " : "  ") + "阅读模式：" + followLabel;
+    if (eff) follow += "（当前：" + PREF_LABEL[eff] + (src === "cat" ? "，来自分类" : "") + "）";
+    items.push({ label: follow, act: "pf-mode", scope: scope, value: "" });
+    items.push({ label: (own === "list" ? "✓ " : "  ") + "阅读模式：" + PREF_LABEL.list,
+                 act: "pf-mode", scope: scope, value: "list" });
+    items.push({ label: (own === "mag" ? "✓ " : "  ") + "阅读模式：" + PREF_LABEL.mag,
+                 act: "pf-mode", scope: scope, value: "mag" });
+  }
+
   var CTX = {
     tree: function (node) {
       /* 「星标文章」是固定入口，不是可操作节点 —— 右键不给菜单 */
@@ -200,6 +219,12 @@
         } else {
           items.push({ label: "立即刷新本分类", act: "refresh", scope: scope });
         }
+        /* ★ 分类级阅读模式（2026-12-10 需求 3）：先给一类定默认，再个别源微调。
+           源自己的设置永远压过分类，所以「改一个源」不会破坏分类默认。 */
+        pushPrefItems(items, scope,
+                      node.getAttribute("data-pref-mode") || "",
+                      node.getAttribute("data-pref-eff") || "",
+                      "", "跟随全局");
         return items;
       }
 
@@ -241,25 +266,16 @@
       items.push({ label: tsOn ? "关闭正文标题" : "开启正文标题",
                    act: tsOn ? "ts-off" : "ts-on", scope: scope });
 
-      /* ---- 阅读默认（feed 级，2026-12-10 用户需求 2）----
-         ★ 两项都是**三态**：跟随全局 / 具体值。三态平铺而不是子菜单 ——
-           平铺一次点击、没有二次展开，✓ 直接标出当前值；菜单项数量换来的
-           是「看一眼就知道这个源现在是什么」。
-         ★ 当前值来自树节点的 data-pref-*（服务端 _annotate_feed_prefs 挂的）；
-           空串 = 跟随全局。点「跟随全局」= 清掉该字段。
-         ★ 只对单源生效：分类 / 分组 / 全部文章混着多个源，没有单一默认。 */
-      var pl = node.getAttribute("data-pref-layout") || "";
-      var pm = node.getAttribute("data-pref-mode") || "";
-      function prefItem(group, cur, val, label, act) {
-        return { label: (cur === val ? "✓ " : "  ") + group + "：" + label,
-                 act: act, feed: feedId, value: val };
-      }
-      items.push(prefItem("默认视图", pl, "", "跟随全局", "pf-layout"));
-      items.push(prefItem("默认视图", pl, "list", "列表", "pf-layout"));
-      items.push(prefItem("默认视图", pl, "mag", "杂志", "pf-layout"));
-      items.push(prefItem("展开方式", pm, "", "跟随全局", "pf-mode"));
-      items.push(prefItem("展开方式", pm, "overlay", "覆盖式", "pf-mode"));
-      items.push(prefItem("展开方式", pm, "accordion", "手风琴", "pf-mode"));
+      /* ---- 阅读模式（2026-12-10 需求 3：视图 + 展开绑成一对）----
+         ★ 三级生效：源自己的设置 > 所在分类 > 全局设置；源上点「跟随上一级」
+           只删掉**本源**的设置，分类默认继续生效。
+         ★ 只对源 / 分类有意义：分组与固定入口（全部文章、星标）混着多个源，
+           没有单一模式可设 —— 不给入口，避免"设了看不见效果"。 */
+      pushPrefItems(items, scope,
+                    node.getAttribute("data-pref-mode") || "",
+                    node.getAttribute("data-pref-eff") || "",
+                    node.getAttribute("data-pref-src") || "",
+                    "跟随上一级");
 
       /* ★ 换分组 / 组内排序都只走拖动（2026-11-30 用户拍板）：右键不再给
          「移入 / 移出分组」和 feed 层的「恢复默认顺序」—— 拖动已经是同一条
@@ -565,33 +581,30 @@
       }).catch(function () {
         window.toast("标题策略设置失败，请重试", 6000);
       });
-    } else if (item.act === "pf-layout" || item.act === "pf-mode") {
-      /* ★ 每源阅读默认（2026-12-10 用户需求 2）：空串 = 跟随全局。
-         写完必须整页 reload —— layout 决定服务端渲染的是行还是卡片网格，
-         只改 DOM 等于造第二套判据（列表里是 .row、卡片视图里是 .card）。 */
-      var pf = { feed: item.feed };
-      if (item.act === "pf-layout") pf.layout = item.value;
-      else pf.reading_mode = item.value;
-      postForm("/feed-pref", pf).then(function (r) {
+    } else if (item.act === "pf-mode") {
+      /* ★ 阅读模式（2026-12-10 需求 3）：`scope` = feed:12 / cat:3，空串 = 跟随上一级。
+         写完必须整页 reload —— 模式会同时决定服务端渲染的是行还是卡片网格
+         （列表里是 .row、杂志视图里是 .card），只改 DOM 等于造第二套判据。
+         ★ 顺手把 URL 上的 layout 摘掉：否则此前显式点过的 layout=mag/list 还在
+         地址栏，会把刚设的模式压死（看着像没生效）。 */
+      postForm("/feed-pref", { scope: item.scope, mode: item.value }).then(function (r) {
         if (!r || !r.ok) {
-          window.toast("阅读默认设置失败：" + ((r && r.error) || "未知错误"), 6000);
+          window.toast("阅读模式设置失败：" + ((r && r.error) || "未知错误"), 6000);
           return;
         }
-        window.toast((r.detail || "已保存") + "，正在刷新…", 2000);
-        /* ★ 改的是「默认视图」时把 URL 上的 layout 摘掉再刷新：否则上一步显式
-           点过的 layout=mag/list 还在地址栏里，会把刚设的默认压死（看着像没生效）。
-           改展开方式不影响 URL。 */
-        var go = function () {
-          if (item.act !== "pf-layout") { location.reload(); return; }
+        /* ★ 在分类页上改某个源的模式，刷新后看不到变化（分类页用的是分类/全局口径）。
+           提示里点明「打开该源时生效」，免得以为没成功。 */
+        var wantFeed = item.scope.indexOf("feed:") === 0 ? item.scope.slice(5) : "";
+        var curSel = (location.search.match(/[?&]sel=([^&]*)/) || [])[1] || "";
+        var late = wantFeed && curSel !== "feed:" + wantFeed ? "（打开该源时生效）" : "";
+        window.toast((r.detail || "已保存") + late + "，正在刷新…", 2600);
+        setTimeout(function () {
           try {
-            var u = new URL(location.href);
-            u.searchParams.delete("layout");
-            location.replace(u.toString());
+            location.replace(qsDrop(location.href, "layout"));
           } catch (e) { location.reload(); }
-        };
-        setTimeout(go, 300);
+        }, 300);
       }).catch(function () {
-        window.toast("阅读默认设置失败，请重试", 6000);
+        window.toast("阅读模式设置失败，请重试", 6000);
       });
     } else if (item.act === "tr-re") {
       /* ★ 2026-11-20：改为排队 + 局部刷新。后端仍串行判闸/持锁，前端连点
@@ -1073,6 +1086,18 @@
       },
       body: body
     }).then(function (r) { return r.json().catch(function () { return { ok: r.ok }; }); });
+  }
+
+  /* ★ 只摘掉一个 query 参数，其余原样保留。
+     不能用 new URL(...).searchParams —— 会把 sel=cat:3 重编码成 sel%3A3，
+     地址栏跟着变样（用户看着像被改写）。文本级替换更稳。 */
+  function qsDrop(href, name) {
+    var re = new RegExp("([?&])" + name + "=[^&]*");
+    var out = href.replace(re, function (m, sep) { return sep; });
+    if (out === href) return href;
+    /* 被删的是最后一个参数 → 清掉残留的 ? / & 与 # 前的空串 */
+    out = out.replace(/[?&](?=#|$)/, "").replace(/([?&])&/g, "$1");
+    return out;
   }
 
   function getCookie(name) {

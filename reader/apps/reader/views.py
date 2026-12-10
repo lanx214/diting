@@ -21,6 +21,7 @@ from core import feedprefs
 from core import triage as triage_core
 from core import readergroups as rgroups
 from core import treeorder
+from core import treekit
 from core.datasource import get_datasource
 from core.models import EntryFullFetch, EntryRating, FeedGroup, StarEvent
 
@@ -234,53 +235,75 @@ def _annotate_title_strategy(tree):
 
 
 def _annotate_feed_prefs(tree):
-    """给 feed 挂 `pref_layout` / `pref_reading_mode`（右键菜单打 ✓ 用）。
+    """给节点挂「阅读模式」三件套（右键菜单打 ✓ / 显示当前生效值用）。
 
-    ★ 一次 `all_map()`（表很小，只有人手动设过的源有行）比逐源查省得多；
+    ★ `pref_mode` 是**这一级自己**设的值（空串 = 跟随上一级，菜单的 ✓ 认它）；
+      `pref_eff` 是**解析后生效**的值（feed 没设就取所在分类，分类没有就是空）；
+      `pref_src` 标出来源（feed / cat / ""），菜单上要能说清"从哪继承的"。
+      三个一起给，前端不用再自己推一遍继承链。
+    ★ 一次 `all_map()`（表很小，只有人手动设过的节点有行）比逐节点查省得多；
       与 _annotate_title_strategy 同构，取不到不拖垮树。
     """
     try:
         prefs = feedprefs.all_map()
     except Exception as exc:  # noqa: BLE001  建表前/异常时不该拖垮整个树
-        log.warning("读取源阅读默认失败：%s", exc)
+        log.warning("读取阅读模式默认失败：%s", exc)
         prefs = {}
     for cat in tree:
+        cat_mode = prefs.get(f"cat:{cat.id}", "")
+        cat.pref_mode = cat_mode
+        cat.pref_eff = cat_mode
+        cat.pref_src = "cat" if cat_mode else ""
         for f in cat.feeds:
-            got = prefs.get(f.id) or {}
-            f.pref_layout = got.get("layout", "")
-            f.pref_reading_mode = got.get("reading_mode", "")
+            own = prefs.get(f"feed:{f.id}", "")
+            f.pref_mode = own
+            f.pref_eff = own or cat_mode
+            f.pref_src = "feed" if own else ("cat" if cat_mode else "")
     return tree
 
 
-def _reading_pref(filters: dict) -> dict:
-    """当前 `sel` 的 per-feed 阅读默认；多源范围一律「跟随全局」。
+def _reading_pref(filters: dict) -> str:
+    """当前 `sel` 生效的模式（`""` / `list` / `mag`）。
 
-    ★ 为什么只对单源生效：分类 / 分组 / 全部文章混着多个源，"这个范围的默认
-      视图"没有单一答案 —— 给它们套某个源的偏好只会让人困惑。
+    ★ 优先级（用户 2026-12-10 需求 3）：单个源 > 该源所在分类 > 全局。
+      分类视图就是它自己；分组 / 全部文章 / 星标混着多个源 —— 分组取它
+      第一个有设置的成员没有意义，一律跟随全局（和改版前一致）。
+    ★ 分类 id 走 treekit（数据源自带 20s 缓存）：取不到树就退到全局，
+      不能因为 Miniflux 抖一下就让整页 500。
     """
     kind, sid = _scope(filters["sel"])
-    if kind != "feed":
-        return {"layout": "", "reading_mode": ""}
-    try:
-        return feedprefs.get(sid)
-    except Exception as exc:  # noqa: BLE001  建表前/异常时按跟随全局
-        log.warning("读取源阅读默认失败 feed=%s：%s", sid, exc)
-        return {"layout": "", "reading_mode": ""}
+    if kind == "feed":
+        try:
+            own = feedprefs.mode_of("feed", sid)
+            if own:
+                return own
+            cid = treekit.cat_of(sid)
+            return feedprefs.mode_of("cat", cid) if cid else ""
+        except Exception as exc:  # noqa: BLE001  建表前/取不到树 → 跟随全局
+            log.warning("读取阅读模式默认失败 feed=%s：%s", sid, exc)
+            return ""
+    if kind == "cat":
+        try:
+            return feedprefs.mode_of("cat", sid)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("读取阅读模式默认失败 cat=%s：%s", sid, exc)
+            return ""
+    return ""
 
 
 def _resolve_reading(filters: dict):
     """把 layout / reading_mode 解析成**本页最终生效**的值，并回写 filters。
 
-    优先级（用户 2026-12-10 需求 2）：
-      layout：URL 显式 > 当前源默认 > list
-      reading_mode：当前源默认 > 全局设置 > overlay
+    优先级（用户 2026-12-10 需求 3）：
+      layout：URL 显式 > 模式（源 > 分类）里的视图；其余落到 list
+      reading_mode：模式（源 > 分类）里的展开；其余跟全局设置 / overlay
     ★ 只在这一处做解析：模板、`_query_without`、hx_row 都依赖 `filters`
       里已是最终值；各分头兜底 = 第二套判据，迟早对不上。
     """
-    pref = _reading_pref(filters)
-    layout = feedprefs.resolve_layout(filters, pref)
-    mode = feedprefs.resolve_reading_mode(pref, settingkit.effective("reading_mode"))
-    return dict(filters, layout=layout), layout, mode
+    mode = _reading_pref(filters)
+    layout = feedprefs.resolve_layout(filters, mode)
+    reading = feedprefs.resolve_reading_mode(mode, settingkit.effective("reading_mode"))
+    return dict(filters, layout=layout), layout, reading
 
 
 def _annotate_cfg(tree):
@@ -933,32 +956,43 @@ def title_strategy(request):
 
 @require_POST
 def feed_pref(request):
-    """设置某个 feed 的「阅读默认」（默认视图 / 展开方式）。
+    """设置某一级（单个源 / 整个分类）的「阅读模式」。
 
     ★ 响应约定与 app.js::postForm 一致：{ok, ...}。
-    ★ 三态：`layout` / `reading_mode` 传空串 = 跟随全局；两项都空则删行。
-      只传一个字段时另一个不动（前端菜单一次只改一项）。
-    ★ 纯本地数据：写 `FeedReadingPref`，不碰 Miniflux、不进下游链路。
+    ★ `scope`：`feed:<id>` 或 `cat:<id>`；`mode`：`list` / `mag` / 空串。
+      空串 = 删行（跟随上一级：源看分类、分类看全局），不存空行。
+    ★ 模式是**一对**（视图 + 展开绑定）：list = 列表+手风琴、mag = 杂志+覆盖。
+      前端只传一个 mode，组合的唯一映射在 core/feedprefs.PAIR。
+    ★ 纯本地数据：写 `ReadingPref`，不碰 Miniflux、不进下游链路。
     """
-    feed_id = _int_arg(request, "feed", "feed_id")
-    if not feed_id:
-        return JsonResponse({"ok": False, "error": "feed 非法"}, status=400)
-    layout = request.POST.get("layout")
-    reading_mode = request.POST.get("reading_mode")
-    if layout is None and reading_mode is None:
-        return JsonResponse({"ok": False, "error": "layout / reading_mode 至少给一个"},
+    scope = (request.POST.get("scope") or "").strip()
+    if ":" not in scope:
+        return JsonResponse({"ok": False, "error": "scope 需要形如 feed:12 / cat:3"},
                             status=400)
-    if layout is not None and layout.strip().lower() not in feedprefs.LAYOUTS:
-        return JsonResponse({"ok": False, "error": "layout 只能是 list / mag / 空（跟随全局）"},
-                            status=400)
-    if reading_mode is not None and reading_mode.strip().lower() not in feedprefs.MODES:
-        return JsonResponse({"ok": False, "error": "reading_mode 只能是 overlay / accordion / 空"},
+    kind, _, raw_id = scope.partition(":")
+    if kind not in feedprefs.KINDS:
+        return JsonResponse({"ok": False, "error": "scope 只能是 feed / cat"},
                             status=400)
     try:
-        res = feedprefs.set_pref(feed_id, layout=layout, reading_mode=reading_mode)
+        target_id = int(raw_id)
+    except ValueError:
+        return JsonResponse({"ok": False, "error": "scope 里的 id 不是整数"},
+                            status=400)
+    mode = request.POST.get("mode")
+    if mode is None:
+        return JsonResponse({"ok": False, "error": "缺少 mode"}, status=400)
+    mode = mode.strip().lower()
+    if mode not in feedprefs.MODES:
+        return JsonResponse({"ok": False,
+                             "error": "mode 只能是 list / mag / 空（跟随上一级）"},
+                            status=400)
+    try:
+        res = feedprefs.set_mode(kind, target_id, mode)
     except Exception as exc:  # noqa: BLE001
-        log.warning("保存源阅读默认失败 feed=%s：%s", feed_id, exc)
+        log.warning("保存阅读模式失败 %s：%s", scope, exc)
         return JsonResponse({"ok": False, "error": f"保存失败：{exc}"}, status=500)
+    if not res.get("ok"):
+        return JsonResponse(res, status=400)
     return JsonResponse(res)
 
 

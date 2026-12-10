@@ -235,23 +235,45 @@ class ToTopContractTest(SimpleTestCase):
 
 
 class FeedPrefMenuContractTest(SimpleTestCase):
-    """每源阅读默认的右键菜单：六项三态 + 提交到 /feed-pref。"""
+    """阅读模式的右键菜单：一对绑定模式（三项）+ 提交到 /feed-pref。
 
-    def test_six_tri_state_items(self):
-        src = (STATIC / "app.js").read_text("utf-8")
-        start = src.index("function prefItem(")
-        body = src[start:start + 1400]
-        for need in ('"跟随全局", "pf-layout"', '"list", "列表", "pf-layout"',
-                     '"mag", "杂志", "pf-layout"',
-                     '"跟随全局", "pf-mode"', '"overlay", "覆盖式", "pf-mode"',
-                     '"accordion", "手风琴", "pf-mode"'):
-            self.assertIn(need, body)
-        # ✓ 标出当前值
-        self.assertIn('"✓ "', body)
+    ★ 2026-12-10 需求 3 之后**不再**有「默认视图 / 展开方式」两条独立三态：
+      两个选项能拼出「杂志 + 手风琴」这种没人要的组合，还给源设两次。
+    """
 
-    def test_handler_posts_feed_pref(self):
+    def test_mode_pair_items(self):
         src = (STATIC / "app.js").read_text("utf-8")
-        start = src.index('item.act === "pf-layout" || item.act === "pf-mode"')
+        start = src.index("function pushPrefItems(")
         body = src[start:start + 1200]
-        self.assertIn('postForm("/feed-pref"', body)
+        # 三态：跟随上一级 / 列表+手风琴 / 杂志+覆盖，且都带 scope（源与分类共用）
+        self.assertIn('act: "pf-mode", scope: scope, value: ""', body)
+        self.assertIn('value: "list"', body)
+        self.assertIn('value: "mag"', body)
+        # ✓ 标出本级自设值，并把生效值写在「跟随」后面
+        self.assertIn('"✓ "', body)
+        self.assertIn("当前：", body)
+        # 跟随项的文案由调用方给（源说「上一级」、分类说「全局」）
+        self.assertIn('"跟随上一级"', src)
+        self.assertIn('"跟随全局"', src)
+        # 旧的六项口径必须彻底消失
+        self.assertNotIn("pf-layout", src)
+        self.assertNotIn("data-pref-layout", src)
+
+    def test_feed_and_cat_both_call_helpers(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        # def 一次 + 分类节点 + 源节点 = 3（分类先设默认、源再微调）
+        self.assertEqual(src.count("pushPrefItems(items, scope,"), 3)
+        # 分类分支的「跟随」叫「跟随全局」——分类之上没有别的分类
+        self.assertIn('"", "跟随全局")', src)
+        self.assertIn('"跟随上一级")', src)
+
+    def test_handler_posts_scope_and_mode(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index('item.act === "pf-mode"')
+        body = src[start:start + 1800]
+        self.assertIn('postForm("/feed-pref", { scope: item.scope, mode: item.value })', body)
         self.assertIn("location.reload", body)
+        # 改完摘掉 URL 上的 layout，否则会把新模式压死
+        # ★ 文本级剥离：searchParams.delete 会把 sel=cat:3 重编码成 sel%3A3
+        self.assertIn('qsDrop(location.href, "layout")', body)
+        self.assertNotIn("searchParams", body)

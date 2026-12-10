@@ -468,27 +468,30 @@ class FeedTitleStrategy(models.Model):
         return f"feed:{self.feed_id} title_strategy={'on' if self.enabled else 'off'}"
 
 
-class FeedReadingPref(models.Model):
-    """feed 级「阅读默认」：默认视图（列表 / 杂志）与展开方式（覆盖式 / 手风琴）。
+class ReadingPref(models.Model):
+    """「阅读模式」默认：给**单个源**或**整个分类**定一种视图 + 展开组合。
 
-    ★ 两项都是**三态**：空串 = 跟随全局（设置页 `layout` 默认 / `reading_mode`），
-      `list` / `mag` 与 `overlay` / `accordion` 各自覆盖。
-    ★ 为什么用空串而不是 NULL：与 AppSetting 同构 —— 字符串直接进模板/JS，
-      「跟随全局」是一个可读的字面值，不用在序列化层再判 None、也不用枚举
-      「未设置」这种第四态。
-    ★ 只在 `sel=feed:<id>` 的单源视图生效：分类 / 分组 / 全部文章混着多个源，
-      一套「默认视图」表达不了它们（用户 2026-12-10 需求 2 的边界）。
+    ★ 只有两种模式（用户 2026-12-10 需求 3）：视图与展开是**绑死的** ——
+      `list` = 列表 + 手风琴、`mag` = 杂志 + 覆盖。拆成「默认视图 + 展开方式」
+      两个三态只会造出「杂志 + 手风琴」这种没人要的组合，还让人多点一次。
+    ★ 「跟随上一级」= **没有这一行**，不存空串行：feed 没行看分类，分类没行
+      看全局。空行既让表变脏，也分不清「显式跟随」和「从没设过」。
+    ★ `kind` + `target_id` 一张表装两级：源用 `("feed", feed_id)`，分类用
+      `("cat", category_id)`。分类 id 是 Miniflux 的分类 id（不是本地主键）。
     ★ 纯展示层：不写 Miniflux、不进分级/总结/搜索/清洗链路。
     """
 
-    feed_id = models.IntegerField(unique=True)
-    layout = models.CharField(max_length=8, blank=True, default="")
-    reading_mode = models.CharField(max_length=12, blank=True, default="")
+    KIND_CHOICES = [("feed", "单个源"), ("cat", "整个分类")]
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES)
+    target_id = models.IntegerField()
+    mode = models.CharField(max_length=8, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        unique_together = [("kind", "target_id")]
+
     def __str__(self):
-        return (f"feed:{self.feed_id} layout={self.layout or '-'} "
-                f"reading={self.reading_mode or '-'}")
+        return f"{self.kind}:{self.target_id} mode={self.mode or '-'}"
 
 
 class EntryTranslation(models.Model):
