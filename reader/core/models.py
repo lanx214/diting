@@ -468,6 +468,29 @@ class FeedTitleStrategy(models.Model):
         return f"feed:{self.feed_id} title_strategy={'on' if self.enabled else 'off'}"
 
 
+class FeedReadingPref(models.Model):
+    """feed 级「阅读默认」：默认视图（列表 / 杂志）与展开方式（覆盖式 / 手风琴）。
+
+    ★ 两项都是**三态**：空串 = 跟随全局（设置页 `layout` 默认 / `reading_mode`），
+      `list` / `mag` 与 `overlay` / `accordion` 各自覆盖。
+    ★ 为什么用空串而不是 NULL：与 AppSetting 同构 —— 字符串直接进模板/JS，
+      「跟随全局」是一个可读的字面值，不用在序列化层再判 None、也不用枚举
+      「未设置」这种第四态。
+    ★ 只在 `sel=feed:<id>` 的单源视图生效：分类 / 分组 / 全部文章混着多个源，
+      一套「默认视图」表达不了它们（用户 2026-12-10 需求 2 的边界）。
+    ★ 纯展示层：不写 Miniflux、不进分级/总结/搜索/清洗链路。
+    """
+
+    feed_id = models.IntegerField(unique=True)
+    layout = models.CharField(max_length=8, blank=True, default="")
+    reading_mode = models.CharField(max_length=12, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return (f"feed:{self.feed_id} layout={self.layout or '-'} "
+                f"reading={self.reading_mode or '-'}")
+
+
 class EntryTranslation(models.Model):
     """条目标题译文。一个 entry 只有一行；重译是覆盖，不堆历史。
 

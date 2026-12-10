@@ -241,6 +241,26 @@
       items.push({ label: tsOn ? "关闭正文标题" : "开启正文标题",
                    act: tsOn ? "ts-off" : "ts-on", scope: scope });
 
+      /* ---- 阅读默认（feed 级，2026-12-10 用户需求 2）----
+         ★ 两项都是**三态**：跟随全局 / 具体值。三态平铺而不是子菜单 ——
+           平铺一次点击、没有二次展开，✓ 直接标出当前值；菜单项数量换来的
+           是「看一眼就知道这个源现在是什么」。
+         ★ 当前值来自树节点的 data-pref-*（服务端 _annotate_feed_prefs 挂的）；
+           空串 = 跟随全局。点「跟随全局」= 清掉该字段。
+         ★ 只对单源生效：分类 / 分组 / 全部文章混着多个源，没有单一默认。 */
+      var pl = node.getAttribute("data-pref-layout") || "";
+      var pm = node.getAttribute("data-pref-mode") || "";
+      function prefItem(group, cur, val, label, act) {
+        return { label: (cur === val ? "✓ " : "  ") + group + "：" + label,
+                 act: act, feed: feedId, value: val };
+      }
+      items.push(prefItem("默认视图", pl, "", "跟随全局", "pf-layout"));
+      items.push(prefItem("默认视图", pl, "list", "列表", "pf-layout"));
+      items.push(prefItem("默认视图", pl, "mag", "杂志", "pf-layout"));
+      items.push(prefItem("展开方式", pm, "", "跟随全局", "pf-mode"));
+      items.push(prefItem("展开方式", pm, "overlay", "覆盖式", "pf-mode"));
+      items.push(prefItem("展开方式", pm, "accordion", "手风琴", "pf-mode"));
+
       /* ★ 换分组 / 组内排序都只走拖动（2026-11-30 用户拍板）：右键不再给
          「移入 / 移出分组」和 feed 层的「恢复默认顺序」—— 拖动已经是同一条
          路，重复入口只是让菜单变长。 */
@@ -544,6 +564,34 @@
         setTimeout(function () { location.reload(); }, 400);
       }).catch(function () {
         window.toast("标题策略设置失败，请重试", 6000);
+      });
+    } else if (item.act === "pf-layout" || item.act === "pf-mode") {
+      /* ★ 每源阅读默认（2026-12-10 用户需求 2）：空串 = 跟随全局。
+         写完必须整页 reload —— layout 决定服务端渲染的是行还是卡片网格，
+         只改 DOM 等于造第二套判据（列表里是 .row、卡片视图里是 .card）。 */
+      var pf = { feed: item.feed };
+      if (item.act === "pf-layout") pf.layout = item.value;
+      else pf.reading_mode = item.value;
+      postForm("/feed-pref", pf).then(function (r) {
+        if (!r || !r.ok) {
+          window.toast("阅读默认设置失败：" + ((r && r.error) || "未知错误"), 6000);
+          return;
+        }
+        window.toast((r.detail || "已保存") + "，正在刷新…", 2000);
+        /* ★ 改的是「默认视图」时把 URL 上的 layout 摘掉再刷新：否则上一步显式
+           点过的 layout=mag/list 还在地址栏里，会把刚设的默认压死（看着像没生效）。
+           改展开方式不影响 URL。 */
+        var go = function () {
+          if (item.act !== "pf-layout") { location.reload(); return; }
+          try {
+            var u = new URL(location.href);
+            u.searchParams.delete("layout");
+            location.replace(u.toString());
+          } catch (e) { location.reload(); }
+        };
+        setTimeout(go, 300);
+      }).catch(function () {
+        window.toast("阅读默认设置失败，请重试", 6000);
       });
     } else if (item.act === "tr-re") {
       /* ★ 2026-11-20：改为排队 + 局部刷新。后端仍串行判闸/持锁，前端连点
@@ -1587,8 +1635,8 @@
       '    <p class="cur-dialog-title"></p>' +
       '    <textarea class="cur-question" rows="4" maxlength="500" ' +
       '      placeholder="比如：这个方法能搬到我的场景吗？作者为什么反对 X？"></textarea>' +
-      '    <p class="hint">留空也能记下 —— 清单里会显示「还没写问题」。' +
-      '       记下来后会同时把这篇文章标为已读。</p>' +
+      '    <p class="hint">Ctrl/⌘+Enter 记下来（Enter 仍是换行）。留空也能记下 ——' +
+      '       清单里会显示「还没写问题」；记下来后会同时把这篇文章标为已读。</p>' +
       '  </div>' +
       '  <div class="modal-foot">' +
       '    <button type="button" class="btn cur-cancel">取消</button>' +
@@ -1599,13 +1647,17 @@
     root.appendChild(layer);
     var ta = layer.querySelector(".cur-question");
     var okBtn = layer.querySelector(".cur-ok");
-    function close() { layer.remove(); }
-    layer.querySelector(".cur-cancel").addEventListener("click", close);
-    layer.querySelector(".modal-backdrop").addEventListener("click", close);
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") { e.stopPropagation(); close(); }
-    }, { once: true });
-    okBtn.addEventListener("click", function () {
+    /* ★ 2026-12-10 用户反馈「文本框无法键盘发送」，根因是这里的 Esc 监听写成
+       `{once:true}`：按任意一个键（写问题时按 a）就把监听消耗掉，此后 Esc 与
+       任何快捷键都无人接管。改成 document 捕获阶段常驻监听 + close() 里摘除。
+       ★ 键位与好奇清单页 ✎ 编辑器（questionEditor）保持同一口径：
+         Enter = 换行（默认行为，不拦）、Ctrl/⌘+Enter = 提交、Esc = 关闭。 */
+    function close() {
+      document.removeEventListener("keydown", onDocKey, true);
+      layer.remove();
+    }
+    function submit() {
+      if (okBtn.disabled) return;
       okBtn.disabled = true;
       postForm("/curiosity/ask/" + entryId, { question: ta.value })
         .then(function (res) {
@@ -1617,7 +1669,24 @@
           okBtn.disabled = false;
           window.toast("记下来失败（网络）", 3000);
         });
-    });
+    }
+    function onDocKey(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        /* ★ 捕获阶段 stopPropagation：别让阅读区那条全局 Esc（关正文）也跟着跑 */
+        e.stopPropagation();
+        close();
+        return;
+      }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        submit();
+      }
+    }
+    layer.querySelector(".cur-cancel").addEventListener("click", close);
+    layer.querySelector(".modal-backdrop").addEventListener("click", close);
+    document.addEventListener("keydown", onDocKey, true);
+    okBtn.addEventListener("click", submit);
     ta.focus();
   }
 
@@ -2199,6 +2268,8 @@
     pane.dataset.entryId = "";
     pane.hidden = true;
     pane.innerHTML = "";
+    /* ★ 覆盖层关掉后「回到顶部」该按列表的滚动位置重新判断（2026-12-10） */
+    if (typeof syncToTop === "function") syncToTop();
   }
   window.hideReader = hideReader;
 
@@ -2231,6 +2302,80 @@
     window.openReader(head.getAttribute("data-open-detail"),
                       head.getAttribute("data-open-qs") || "");
   });
+
+  /* ---------------- 回到顶部（2026-12-10 用户需求 3） ----------------
+     ★ 滚动容器有两个：#reader-pane（覆盖式）与 #entry-list（风琴式 / 列表）。
+       两个都挂 scroll；点按钮时按「覆盖层是否开着」决定滚哪个 —— 覆盖层开着时
+       列表的滚动位置没有意义（它被盖住了）。
+     ★ 风琴式回到**当前展开的那一条**（用户原话「回到那个条目」）：手风琴一展开
+       就是几百字，回列表顶等于把正在读的位置丢了。没有展开条目才回列表顶。
+     ★ 阈值 320：行高约 90–128px，滚过两三行才值得浮出来，否则刚滚一下就冒出
+       一个按钮反而挡内容。 */
+  var TOP_THRESHOLD = 320;
+
+  function toTopEl() { return document.getElementById("to-top"); }
+
+  function openAccordionDetail() {
+    var list = document.getElementById("entry-list");
+    if (!list) return null;
+    var opened = null;
+    Array.prototype.forEach.call(list.querySelectorAll(".entry-detail"), function (d) {
+      if (!d.hidden && d.innerHTML.trim() !== "") opened = d;
+    });
+    return opened;
+  }
+
+  function activeScroller() {
+    var pane = readerPane();
+    if (pane && !pane.hidden) return pane;
+    return document.getElementById("entry-list");
+  }
+
+  function syncToTop() {
+    var btn = toTopEl();
+    if (!btn) return;
+    var sc = activeScroller();
+    var show = !!sc && sc.scrollTop > TOP_THRESHOLD;
+    btn.hidden = !show;
+    if (!show) return;
+    /* 标题体现点击后去哪：风琴式有展开条目 → 回该条目；否则回顶部。 */
+    var toEntry = sc === document.getElementById("entry-list") && !!openAccordionDetail();
+    btn.title = toEntry ? "回到当前展开的条目" : "回到顶部";
+  }
+
+  function scrollToTopOfList() {
+    var list = document.getElementById("entry-list");
+    var detail = openAccordionDetail();
+    if (!list || !detail) return false;
+    var head = detail.closest(".entry-row") 
+      && detail.closest(".entry-row").querySelector(".entry-head");
+    if (!head) return false;
+    /* 用 rect 差算相对滚动量（offsetTop 依赖 offsetParent，类名一变就错位）。 */
+    var delta = head.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+    var target = Math.max(0, list.scrollTop + delta);
+    try { list.scrollTo({ top: target, behavior: "smooth" }); }
+    catch (e) { list.scrollTop = target; }
+    return true;
+  }
+
+  (function initToTop() {
+    var btn = toTopEl();
+    if (!btn) return;
+    var pane = readerPane();
+    var list = document.getElementById("entry-list");
+    [pane, list].forEach(function (el) {
+      if (el) el.addEventListener("scroll", syncToTop, { passive: true });
+    });
+    btn.addEventListener("click", function () {
+      var sc = activeScroller();
+      if (!sc) return;
+      if (sc === list && scrollToTopOfList()) { syncToTop(); return; }
+      try { sc.scrollTo({ top: 0, behavior: "smooth" }); }
+      catch (e) { sc.scrollTop = 0; }
+      syncToTop();
+    });
+    syncToTop();
+  })();
 
   /* 阅读区「抓全文」按钮（G2）：与右键菜单同一条 fetchFull 链路。 */
   document.addEventListener("click", function (evt) {

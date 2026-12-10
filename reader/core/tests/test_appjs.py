@@ -170,3 +170,88 @@ class NeedConfirmWiringTest(SimpleTestCase):
         broken = src.replace('body.confirm = "1";', "")
         self.assertNotEqual(broken, src, "反证没生效：源码里找不到那行")
         self.assertFalse(handles_need_confirm(broken))
+
+
+class CuriosityKeyContractTest(SimpleTestCase):
+    """好奇弹窗的键盘契约：Ctrl/⌘+Enter 提交、Enter 换行、Esc 关（用户 2026-12-10）。
+
+    ★ 用户原话：「好奇的文本框无法通过键盘发送」。根因不是没写快捷键，而是
+      Esc 监听写成 `{once:true}`：写问题时按下任意键就把监听消耗掉，之后再
+      没有任何键盘处理 —— 弹窗只能点按钮关，Ctrl+Enter 也没人接。
+    ★ 纯静态守三件事：快捷键还在、监听没退回 once、关窗要摘监听（否则
+      document 上留一个永不释放的处理器，每开一次弹窗叠一个）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index("function curiosityDialog(")
+        cls.body = src[start:src.index("function questionEditor(", start)]
+
+    def test_ctrl_enter_submits(self):
+        self.assertIn('e.key === "Enter" && (e.ctrlKey || e.metaKey)', self.body)
+        self.assertIn("submit()", self.body)
+
+    def test_plain_enter_is_left_to_newline(self):
+        # Enter 不拦：没有单独的 `e.key === "Enter"` 分支把它 preventDefault
+        self.assertNotIn('if (e.key === "Enter") {', self.body)
+
+    def test_listener_is_not_once_and_is_removed(self):
+        self.assertNotIn("once: true", self.body)
+        self.assertIn('removeEventListener("keydown", onDocKey, true)', self.body)
+
+    def test_hint_tells_the_shortcut(self):
+        self.assertIn("Ctrl/⌘+Enter", self.body)
+
+
+class ToTopContractTest(SimpleTestCase):
+    """回到顶部：按钮在页面上、两种滚动容器都接线、风琴式回到展开的那条。"""
+
+    def test_button_and_styles_exist(self):
+        html = (TPL / "reader" / "index.html").read_text("utf-8")
+        css = (STATIC / "app.css").read_text("utf-8")
+        self.assertIn('id="to-top"', html)
+        self.assertIn(".to-top {", css)
+        # 覆盖层 z-index 是 6：按钮必须更高，否则被正文压住
+        self.assertRegex(css, r"\.to-top \{[^}]*z-index: 7")
+
+    def test_both_scrollers_wired(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index("function syncToTop(")
+        body = src[start:start + 2600]
+        self.assertIn("readerPane()", body)
+        self.assertIn('getElementById("entry-list")', body)
+
+    def test_accordion_returns_to_open_entry(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        # 从「找展开条目」到「滚回它的行头」是两段函数，一起看
+        start = src.index("function openAccordionDetail(")
+        body = src[start:start + 3000]
+        # 找的是「当前展开的正文」而不是行顶
+        self.assertIn(".entry-detail", body)
+        self.assertIn("getBoundingClientRect", body)
+        self.assertIn(".entry-head", body)
+
+
+class FeedPrefMenuContractTest(SimpleTestCase):
+    """每源阅读默认的右键菜单：六项三态 + 提交到 /feed-pref。"""
+
+    def test_six_tri_state_items(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index("function prefItem(")
+        body = src[start:start + 1400]
+        for need in ('"跟随全局", "pf-layout"', '"list", "列表", "pf-layout"',
+                     '"mag", "杂志", "pf-layout"',
+                     '"跟随全局", "pf-mode"', '"overlay", "覆盖式", "pf-mode"',
+                     '"accordion", "手风琴", "pf-mode"'):
+            self.assertIn(need, body)
+        # ✓ 标出当前值
+        self.assertIn('"✓ "', body)
+
+    def test_handler_posts_feed_pref(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index('item.act === "pf-layout" || item.act === "pf-mode"')
+        body = src[start:start + 1200]
+        self.assertIn('postForm("/feed-pref"', body)
+        self.assertIn("location.reload", body)

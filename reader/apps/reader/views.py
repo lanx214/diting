@@ -17,6 +17,7 @@ from core import signals as signals_core
 from core import translate as translate_core
 from core import bodytranslate
 from core import titlestrategy as titlestrategy_core
+from core import feedprefs
 from core import triage as triage_core
 from core import readergroups as rgroups
 from core import treeorder
@@ -112,9 +113,13 @@ def _filters(request) -> dict:
     if status not in ("all", "unread"):
         status = default_status
     q = (request.GET.get("q") or request.POST.get("q") or "").strip()
+    # ★ 2026-12-10：`layout` 保留「未显式指定」这一态（空串）。空串的语义是
+    #   「按当前源的默认视图」，最终兜底在 `_resolve_reading()`（单源 per-feed
+    #   > 全局 → list）。这里只做白名单收敛，不再把空当成 list —— 否则
+    #   「源默认 = 杂志」永远无从生效（URL 一渲染就写死了 list）。
     layout = (request.GET.get("layout") or request.POST.get("layout") or "").strip()
     if layout not in ("list", "mag"):
-        layout = "list"
+        layout = ""
     return {"sel": sel, "status": status, "q": q,
             "levels": _levels_arg(request), "layout": layout}
 
@@ -184,8 +189,8 @@ def _tree():
       侧栏的手动顺序因此不会漏到 summary / 开销那边。
     """
     return treeorder.apply(
-        rgroups.decorate(_annotate_title_strategy(
-            _annotate_translate(_annotate_cfg(get_datasource().list_tree())))))
+        rgroups.decorate(_annotate_feed_prefs(_annotate_title_strategy(
+            _annotate_translate(_annotate_cfg(get_datasource().list_tree()))))))
 
 
 def tree_view():
@@ -226,6 +231,56 @@ def _annotate_title_strategy(tree):
         for f in cat.feeds:
             f.title_strategy = f.id in enabled
     return tree
+
+
+def _annotate_feed_prefs(tree):
+    """给 feed 挂 `pref_layout` / `pref_reading_mode`（右键菜单打 ✓ 用）。
+
+    ★ 一次 `all_map()`（表很小，只有人手动设过的源有行）比逐源查省得多；
+      与 _annotate_title_strategy 同构，取不到不拖垮树。
+    """
+    try:
+        prefs = feedprefs.all_map()
+    except Exception as exc:  # noqa: BLE001  建表前/异常时不该拖垮整个树
+        log.warning("读取源阅读默认失败：%s", exc)
+        prefs = {}
+    for cat in tree:
+        for f in cat.feeds:
+            got = prefs.get(f.id) or {}
+            f.pref_layout = got.get("layout", "")
+            f.pref_reading_mode = got.get("reading_mode", "")
+    return tree
+
+
+def _reading_pref(filters: dict) -> dict:
+    """当前 `sel` 的 per-feed 阅读默认；多源范围一律「跟随全局」。
+
+    ★ 为什么只对单源生效：分类 / 分组 / 全部文章混着多个源，"这个范围的默认
+      视图"没有单一答案 —— 给它们套某个源的偏好只会让人困惑。
+    """
+    kind, sid = _scope(filters["sel"])
+    if kind != "feed":
+        return {"layout": "", "reading_mode": ""}
+    try:
+        return feedprefs.get(sid)
+    except Exception as exc:  # noqa: BLE001  建表前/异常时按跟随全局
+        log.warning("读取源阅读默认失败 feed=%s：%s", sid, exc)
+        return {"layout": "", "reading_mode": ""}
+
+
+def _resolve_reading(filters: dict):
+    """把 layout / reading_mode 解析成**本页最终生效**的值，并回写 filters。
+
+    优先级（用户 2026-12-10 需求 2）：
+      layout：URL 显式 > 当前源默认 > list
+      reading_mode：当前源默认 > 全局设置 > overlay
+    ★ 只在这一处做解析：模板、`_query_without`、hx_row 都依赖 `filters`
+      里已是最终值；各分头兜底 = 第二套判据，迟早对不上。
+    """
+    pref = _reading_pref(filters)
+    layout = feedprefs.resolve_layout(filters, pref)
+    mode = feedprefs.resolve_reading_mode(pref, settingkit.effective("reading_mode"))
+    return dict(filters, layout=layout), layout, mode
 
 
 def _annotate_cfg(tree):
@@ -425,9 +480,13 @@ def _tree_context(request, filters) -> dict:
         # ★ 选中的分类/源/分组已不存在 → 退回全部文章（URL 不回写，下次点击树会自然修正）
         filters = dict(filters, sel="all")
         kind, sid = "all", None
+    # ★ 解析必须在「退回全部文章」之后：否则已删源的旧偏好会漏到全部文章上。
+    filters, layout, reading_mode = _resolve_reading(filters)
     return {
         "tree": tree,
         "filters": filters,
+        "layout": layout,
+        "reading_mode": reading_mode,
         "qs": _query_without(filters, "sel"),
         # ★ 详情请求专用的查询串（2026-12-09）：**带 sel**。行上的 qs 去掉 sel
         #   是为了行级动作（标已读 / 星标）不重复携带范围；但详情的 OOB 刷树要靠
@@ -439,6 +498,10 @@ def _tree_context(request, filters) -> dict:
         #   "默认未读"就只能在刷新后生效。这里只保留 q / levels —— 搜到一半
         #   换个分类继续搜是合理的，已读筛选则按各自范围重新取默认值。
         "nav_qs": _query_without(dict(filters, status=""), "sel"),
+        # ★ 源链接专用的查询串（2026-12-10）：**不带 layout**。每个源有自己的
+        #   默认视图 —— 从杂志视图点进另一个源，若把 layout=mag 带过去，那个源
+        #   「默认列表」就永远不生效。分类/分组仍用 nav_qs（跨源浏览保留视图）。
+        "nav_qs_feed": _query_without(dict(filters, status="", layout=""), "sel"),
         "sel_kind": kind,
         "sel_id": sid,
         "total_unread": sum(c.unread for c in tree),
@@ -468,11 +531,12 @@ def _entries_context(request, filters, nocache=False) -> dict:
         # 阅读方式（2026-12-09）：overlay = 正文覆盖列表；accordion = 行内展开。
         # 行模板据此决定发不发 hx-post（覆盖式由 app.js openReader 走同一条
         # /hx/entry/<id> 链路，展开即标已读、树 OOB 刷新全部复用）。
-        "reading_mode": settingkit.effective("reading_mode"),
+        # ★ 2026-12-10：单源可覆盖（`_resolve_reading` 已按「源默认 > 全局」解析）。
+        "reading_mode": ctx["reading_mode"],
         # 列表 / 杂志视图（2026-12-09）：layout 走 URL（change 过滤器会带上），
-        # 刷新、深链、树跳转都能保持当前视图。
-        "layout": ctx["filters"]["layout"],
-        "show_mag": ctx["filters"]["layout"] == "mag",
+        # 刷新、深链、树跳转都能保持当前视图；URL 没写时按源默认解析。
+        "layout": ctx["layout"],
+        "show_mag": ctx["layout"] == "mag",
         "qs_mag": _query_without(dict(ctx["filters"], layout="mag")),
         "qs_list": _query_without(dict(ctx["filters"], layout="list")),
     })
@@ -519,6 +583,8 @@ def hx_row(request, entry_id):
       但仍带当前筛选的 qs，展开后的标已读/刷树与列表里点开走同一条链路。
     """
     filters = _filters(request)
+    # ★ 深链补行与列表同一口径：先按「源默认 > 全局」解析，行模板/卡片才一致。
+    filters, layout, reading_mode = _resolve_reading(filters)
     tree = _tree()
     row = _load_one(entry_id, filters, tree)
     if row is None:
@@ -536,12 +602,12 @@ def hx_row(request, entry_id):
         # 徽标文案里要写「只显示最近 N 条」，N 与列表用的是同一个设置
         "window": settings.ENTRY_WINDOW,
         # 深链补行时也要知道当前阅读方式（行模板据此决定 hx 属性 / data-open-detail）
-        "reading_mode": settingkit.effective("reading_mode"),
-        "layout": filters["layout"],
+        "reading_mode": reading_mode,
+        "layout": layout,
     }
     # 杂志视图下列表里是卡片；深链补进来的那一条也得是卡片，否则插进 .cards
     # 网格会变成一个横条。
-    if filters["layout"] == "mag":
+    if layout == "mag":
         return render(request, "reader/_card.html", ctx)
     return render(request, "reader/_row.html", ctx)
 
@@ -861,6 +927,37 @@ def title_strategy(request):
         res = titlestrategy_core.set_enabled(feed_id, action == "on")
     except Exception as exc:  # noqa: BLE001
         log.warning("标题策略开关失败 feed=%s：%s", feed_id, exc)
+        return JsonResponse({"ok": False, "error": f"保存失败：{exc}"}, status=500)
+    return JsonResponse(res)
+
+
+@require_POST
+def feed_pref(request):
+    """设置某个 feed 的「阅读默认」（默认视图 / 展开方式）。
+
+    ★ 响应约定与 app.js::postForm 一致：{ok, ...}。
+    ★ 三态：`layout` / `reading_mode` 传空串 = 跟随全局；两项都空则删行。
+      只传一个字段时另一个不动（前端菜单一次只改一项）。
+    ★ 纯本地数据：写 `FeedReadingPref`，不碰 Miniflux、不进下游链路。
+    """
+    feed_id = _int_arg(request, "feed", "feed_id")
+    if not feed_id:
+        return JsonResponse({"ok": False, "error": "feed 非法"}, status=400)
+    layout = request.POST.get("layout")
+    reading_mode = request.POST.get("reading_mode")
+    if layout is None and reading_mode is None:
+        return JsonResponse({"ok": False, "error": "layout / reading_mode 至少给一个"},
+                            status=400)
+    if layout is not None and layout.strip().lower() not in feedprefs.LAYOUTS:
+        return JsonResponse({"ok": False, "error": "layout 只能是 list / mag / 空（跟随全局）"},
+                            status=400)
+    if reading_mode is not None and reading_mode.strip().lower() not in feedprefs.MODES:
+        return JsonResponse({"ok": False, "error": "reading_mode 只能是 overlay / accordion / 空"},
+                            status=400)
+    try:
+        res = feedprefs.set_pref(feed_id, layout=layout, reading_mode=reading_mode)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("保存源阅读默认失败 feed=%s：%s", feed_id, exc)
         return JsonResponse({"ok": False, "error": f"保存失败：{exc}"}, status=500)
     return JsonResponse(res)
 

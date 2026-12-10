@@ -78,5 +78,14 @@
   </div>
   {# 覆盖式阅读层：位置固定盖住 #entry-list 区域，列表 DOM 不销毁（关闭后滚动与筛选保持原样） #}
   <div id="reader-pane" class="reader-pane" hidden aria-label="阅读区"></div>
+
+  {% comment %}
+  ★ 回到顶部（2026-12-10 用户需求 3）：覆盖式时回正文顶部；风琴式时回到
+    **当前展开的那一条**（long 正文里回列表顶等于丢掉正在读的位置）。
+    按钮挂在 .list-wrap 上绝对定位到右下角，两种模式共用；z-index 必须高于
+    .reader-pane(6)，否则会被覆盖层压住（见 app.css .to-top）。
+  {% endcomment %}
+  <button type="button" id="to-top" class="to-top" hidden
+          aria-label="回到顶部" title="回到顶部">↑</button>
 </div>
 {% endblock %}
