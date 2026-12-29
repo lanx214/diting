@@ -2651,7 +2651,7 @@ body.ai-resizing, body.ai-resizing * { cursor: nwse-resize !important; user-sele
 /* 封面不再裁切：固定 16:9 框里，同一张图放大模糊铺底，原图 contain 完整显示。 */
 .card-cover { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; background: #f2f1ec; overflow: hidden; flex: 0 0 auto; }
 .card-cover::before { content: ""; position: absolute; inset: -28px; background-image: var(--cover); background-size: cover; background-position: center; filter: blur(22px) brightness(.88); transform: scale(1.1); }
-.card-cover img { position: relative; z-index: 1; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; display: block; transition: opacity .15s ease, filter .15s ease; }
+.card-cover img { position: relative; z-index: 1; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 /* 卡片里的 entry-head 不能沿用列表行的 flex:1 1 auto —— 在纵向 flex 里会被
    拉高，标题和摘要之间空出一大块（2026-12-09 用户看到"图片位置空白"）。 */
 .cards .entry-head { flex: 0 0 auto; display: block; }
