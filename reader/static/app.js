@@ -146,6 +146,25 @@
                  kind: kind, scope: scopeOf(node, kind) });
   }
 
+  /* ---------------- 阅读模式默认（2026-12-10 需求 3） ----------------
+     ★ 视图与展开**绑死**成一对：列表 = 手风琴、杂志 = 覆盖。旧版两个三态
+       （默认视图 + 展开方式）能拼出「杂志 + 手风琴」这种没人要的组合，
+       还让人设两次 —— 用户明确要求合并成一个选项。
+     ★ 两级生效：源自己的设置 > 所在分类 > 全局。✓ 打在**本级自设**的值上
+       （空串 = 跟随上一级）；生效值括在「跟随」后面，避免「选了跟随却看见
+       杂志视图」的困惑，`src=cat` 时注明是从分类继承来的。
+     ★ 源与分类两种节点共用这一段，只有 followLabel 不同。 */
+  var PREF_LABEL = { list: "列表 + 手风琴", mag: "杂志 + 覆盖" };
+  function pushPrefItems(items, scope, own, eff, src, followLabel) {
+    var follow = (own === "" ? "✓ " : "  ") + "阅读模式：" + followLabel;
+    if (eff) follow += "（当前：" + PREF_LABEL[eff] + (src === "cat" ? "，来自分类" : "") + "）";
+    items.push({ label: follow, act: "pf-mode", scope: scope, value: "" });
+    items.push({ label: (own === "list" ? "✓ " : "  ") + "阅读模式：" + PREF_LABEL.list,
+                 act: "pf-mode", scope: scope, value: "list" });
+    items.push({ label: (own === "mag" ? "✓ " : "  ") + "阅读模式：" + PREF_LABEL.mag,
+                 act: "pf-mode", scope: scope, value: "mag" });
+  }
+
   var CTX = {
     tree: function (node) {
       /* 「星标文章」是固定入口，不是可操作节点 —— 右键不给菜单 */
@@ -200,6 +219,12 @@
         } else {
           items.push({ label: "立即刷新本分类", act: "refresh", scope: scope });
         }
+        /* ★ 分类级阅读模式（2026-12-10 需求 3）：先给一类定默认，再个别源微调。
+           源自己的设置永远压过分类，所以「改一个源」不会破坏分类默认。 */
+        pushPrefItems(items, scope,
+                      node.getAttribute("data-pref-mode") || "",
+                      node.getAttribute("data-pref-eff") || "",
+                      "", "跟随全局");
         return items;
       }
 
@@ -240,6 +265,17 @@
       var tsOn = node.getAttribute("data-title-strategy") === "1";
       items.push({ label: tsOn ? "关闭正文标题" : "开启正文标题",
                    act: tsOn ? "ts-off" : "ts-on", scope: scope });
+
+      /* ---- 阅读模式（2026-12-10 需求 3：视图 + 展开绑成一对）----
+         ★ 三级生效：源自己的设置 > 所在分类 > 全局设置；源上点「跟随上一级」
+           只删掉**本源**的设置，分类默认继续生效。
+         ★ 只对源 / 分类有意义：分组与固定入口（全部文章、星标）混着多个源，
+           没有单一模式可设 —— 不给入口，避免"设了看不见效果"。 */
+      pushPrefItems(items, scope,
+                    node.getAttribute("data-pref-mode") || "",
+                    node.getAttribute("data-pref-eff") || "",
+                    node.getAttribute("data-pref-src") || "",
+                    "跟随上一级");
 
       /* ★ 换分组 / 组内排序都只走拖动（2026-11-30 用户拍板）：右键不再给
          「移入 / 移出分组」和 feed 层的「恢复默认顺序」—— 拖动已经是同一条
@@ -544,6 +580,31 @@
         setTimeout(function () { location.reload(); }, 400);
       }).catch(function () {
         window.toast("标题策略设置失败，请重试", 6000);
+      });
+    } else if (item.act === "pf-mode") {
+      /* ★ 阅读模式（2026-12-10 需求 3）：`scope` = feed:12 / cat:3，空串 = 跟随上一级。
+         写完必须整页 reload —— 模式会同时决定服务端渲染的是行还是卡片网格
+         （列表里是 .row、杂志视图里是 .card），只改 DOM 等于造第二套判据。
+         ★ 顺手把 URL 上的 layout 摘掉：否则此前显式点过的 layout=mag/list 还在
+         地址栏，会把刚设的模式压死（看着像没生效）。 */
+      postForm("/feed-pref", { scope: item.scope, mode: item.value }).then(function (r) {
+        if (!r || !r.ok) {
+          window.toast("阅读模式设置失败：" + ((r && r.error) || "未知错误"), 6000);
+          return;
+        }
+        /* ★ 在分类页上改某个源的模式，刷新后看不到变化（分类页用的是分类/全局口径）。
+           提示里点明「打开该源时生效」，免得以为没成功。 */
+        var wantFeed = item.scope.indexOf("feed:") === 0 ? item.scope.slice(5) : "";
+        var curSel = (location.search.match(/[?&]sel=([^&]*)/) || [])[1] || "";
+        var late = wantFeed && curSel !== "feed:" + wantFeed ? "（打开该源时生效）" : "";
+        window.toast((r.detail || "已保存") + late + "，正在刷新…", 2600);
+        setTimeout(function () {
+          try {
+            location.replace(qsDrop(location.href, "layout"));
+          } catch (e) { location.reload(); }
+        }, 300);
+      }).catch(function () {
+        window.toast("阅读模式设置失败，请重试", 6000);
       });
     } else if (item.act === "tr-re") {
       /* ★ 2026-11-20：改为排队 + 局部刷新。后端仍串行判闸/持锁，前端连点
@@ -1025,6 +1086,18 @@
       },
       body: body
     }).then(function (r) { return r.json().catch(function () { return { ok: r.ok }; }); });
+  }
+
+  /* ★ 只摘掉一个 query 参数，其余原样保留。
+     不能用 new URL(...).searchParams —— 会把 sel=cat:3 重编码成 sel%3A3，
+     地址栏跟着变样（用户看着像被改写）。文本级替换更稳。 */
+  function qsDrop(href, name) {
+    var re = new RegExp("([?&])" + name + "=[^&]*");
+    var out = href.replace(re, function (m, sep) { return sep; });
+    if (out === href) return href;
+    /* 被删的是最后一个参数 → 清掉残留的 ? / & 与 # 前的空串 */
+    out = out.replace(/[?&](?=#|$)/, "").replace(/([?&])&/g, "$1");
+    return out;
   }
 
   function getCookie(name) {
@@ -1587,8 +1660,8 @@
       '    <p class="cur-dialog-title"></p>' +
       '    <textarea class="cur-question" rows="4" maxlength="500" ' +
       '      placeholder="比如：这个方法能搬到我的场景吗？作者为什么反对 X？"></textarea>' +
-      '    <p class="hint">留空也能记下 —— 清单里会显示「还没写问题」。' +
-      '       记下来后会同时把这篇文章标为已读。</p>' +
+      '    <p class="hint">Ctrl/⌘+Enter 记下来（Enter 仍是换行）。留空也能记下 ——' +
+      '       清单里会显示「还没写问题」；记下来后会同时把这篇文章标为已读。</p>' +
       '  </div>' +
       '  <div class="modal-foot">' +
       '    <button type="button" class="btn cur-cancel">取消</button>' +
@@ -1599,13 +1672,17 @@
     root.appendChild(layer);
     var ta = layer.querySelector(".cur-question");
     var okBtn = layer.querySelector(".cur-ok");
-    function close() { layer.remove(); }
-    layer.querySelector(".cur-cancel").addEventListener("click", close);
-    layer.querySelector(".modal-backdrop").addEventListener("click", close);
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") { e.stopPropagation(); close(); }
-    }, { once: true });
-    okBtn.addEventListener("click", function () {
+    /* ★ 2026-12-10 用户反馈「文本框无法键盘发送」，根因是这里的 Esc 监听写成
+       `{once:true}`：按任意一个键（写问题时按 a）就把监听消耗掉，此后 Esc 与
+       任何快捷键都无人接管。改成 document 捕获阶段常驻监听 + close() 里摘除。
+       ★ 键位与好奇清单页 ✎ 编辑器（questionEditor）保持同一口径：
+         Enter = 换行（默认行为，不拦）、Ctrl/⌘+Enter = 提交、Esc = 关闭。 */
+    function close() {
+      document.removeEventListener("keydown", onDocKey, true);
+      layer.remove();
+    }
+    function submit() {
+      if (okBtn.disabled) return;
       okBtn.disabled = true;
       postForm("/curiosity/ask/" + entryId, { question: ta.value })
         .then(function (res) {
@@ -1617,7 +1694,24 @@
           okBtn.disabled = false;
           window.toast("记下来失败（网络）", 3000);
         });
-    });
+    }
+    function onDocKey(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        /* ★ 捕获阶段 stopPropagation：别让阅读区那条全局 Esc（关正文）也跟着跑 */
+        e.stopPropagation();
+        close();
+        return;
+      }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        submit();
+      }
+    }
+    layer.querySelector(".cur-cancel").addEventListener("click", close);
+    layer.querySelector(".modal-backdrop").addEventListener("click", close);
+    document.addEventListener("keydown", onDocKey, true);
+    okBtn.addEventListener("click", submit);
     ta.focus();
   }
 
@@ -2199,6 +2293,8 @@
     pane.dataset.entryId = "";
     pane.hidden = true;
     pane.innerHTML = "";
+    /* ★ 覆盖层关掉后「回到顶部」该按列表的滚动位置重新判断（2026-12-10） */
+    if (typeof syncToTop === "function") syncToTop();
   }
   window.hideReader = hideReader;
 
@@ -2231,6 +2327,80 @@
     window.openReader(head.getAttribute("data-open-detail"),
                       head.getAttribute("data-open-qs") || "");
   });
+
+  /* ---------------- 回到顶部（2026-12-10 用户需求 3） ----------------
+     ★ 滚动容器有两个：#reader-pane（覆盖式）与 #entry-list（风琴式 / 列表）。
+       两个都挂 scroll；点按钮时按「覆盖层是否开着」决定滚哪个 —— 覆盖层开着时
+       列表的滚动位置没有意义（它被盖住了）。
+     ★ 风琴式回到**当前展开的那一条**（用户原话「回到那个条目」）：手风琴一展开
+       就是几百字，回列表顶等于把正在读的位置丢了。没有展开条目才回列表顶。
+     ★ 阈值 320：行高约 90–128px，滚过两三行才值得浮出来，否则刚滚一下就冒出
+       一个按钮反而挡内容。 */
+  var TOP_THRESHOLD = 320;
+
+  function toTopEl() { return document.getElementById("to-top"); }
+
+  function openAccordionDetail() {
+    var list = document.getElementById("entry-list");
+    if (!list) return null;
+    var opened = null;
+    Array.prototype.forEach.call(list.querySelectorAll(".entry-detail"), function (d) {
+      if (!d.hidden && d.innerHTML.trim() !== "") opened = d;
+    });
+    return opened;
+  }
+
+  function activeScroller() {
+    var pane = readerPane();
+    if (pane && !pane.hidden) return pane;
+    return document.getElementById("entry-list");
+  }
+
+  function syncToTop() {
+    var btn = toTopEl();
+    if (!btn) return;
+    var sc = activeScroller();
+    var show = !!sc && sc.scrollTop > TOP_THRESHOLD;
+    btn.hidden = !show;
+    if (!show) return;
+    /* 标题体现点击后去哪：风琴式有展开条目 → 回该条目；否则回顶部。 */
+    var toEntry = sc === document.getElementById("entry-list") && !!openAccordionDetail();
+    btn.title = toEntry ? "回到当前展开的条目" : "回到顶部";
+  }
+
+  function scrollToTopOfList() {
+    var list = document.getElementById("entry-list");
+    var detail = openAccordionDetail();
+    if (!list || !detail) return false;
+    var head = detail.closest(".entry-row") 
+      && detail.closest(".entry-row").querySelector(".entry-head");
+    if (!head) return false;
+    /* 用 rect 差算相对滚动量（offsetTop 依赖 offsetParent，类名一变就错位）。 */
+    var delta = head.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+    var target = Math.max(0, list.scrollTop + delta);
+    try { list.scrollTo({ top: target, behavior: "smooth" }); }
+    catch (e) { list.scrollTop = target; }
+    return true;
+  }
+
+  (function initToTop() {
+    var btn = toTopEl();
+    if (!btn) return;
+    var pane = readerPane();
+    var list = document.getElementById("entry-list");
+    [pane, list].forEach(function (el) {
+      if (el) el.addEventListener("scroll", syncToTop, { passive: true });
+    });
+    btn.addEventListener("click", function () {
+      var sc = activeScroller();
+      if (!sc) return;
+      if (sc === list && scrollToTopOfList()) { syncToTop(); return; }
+      try { sc.scrollTo({ top: 0, behavior: "smooth" }); }
+      catch (e) { sc.scrollTop = 0; }
+      syncToTop();
+    });
+    syncToTop();
+  })();
 
   /* 阅读区「抓全文」按钮（G2）：与右键菜单同一条 fetchFull 链路。 */
   document.addEventListener("click", function (evt) {
@@ -2415,9 +2585,11 @@
 
   function tryLocate() {
     if (locateMarkId) {
-      /* 正文里落位成功的划线是 `<mark data-mark=…>`；没落位的只存在于底部兜底列表 */
+      /* 正文里落位成功的划线是 `<mark data-mark=…>`；没落位的只存在于底部兜底列表；
+         全文笔记是 `.entry-note[data-mark-id=…]`，溯源 ?mk= 也要能落到它 */
       var m = document.querySelector('mark[data-mark="' + locateMarkId + '"]')
-           || document.querySelector('.mark-item[data-mark-id="' + locateMarkId + '"]');
+           || document.querySelector('.mark-item[data-mark-id="' + locateMarkId + '"]')
+           || document.querySelector('.entry-note[data-mark-id="' + locateMarkId + '"]');
       if (m && flashAndScroll(m)) locateMarkId = null;
     }
     if (locateMsgId) {
@@ -3242,7 +3414,7 @@
     var pop = document.createElement("div");
     pop.className = "mark-annotate-pop";
     var ta = document.createElement("textarea");
-    ta.placeholder = "写下你的批注…（回车提交）";
+    ta.placeholder = "写下你的批注…（回车提交，Shift+回车换行）";
     var actions = document.createElement("div");
     actions.className = "mark-annotate-actions";
     var okBtn = document.createElement("button");
@@ -3335,14 +3507,19 @@
       if (mk !== marksHoverEl) marksHoverBuild(mk);
       return;
     }
+    var noteBtn = e.target.closest("[data-note-trigger]");
+    if (noteBtn) {
+      noteOpenCompose(noteBtn);
+      return;
+    }
     var del = e.target.closest("[data-mark-del]");
     if (del) {
       var kind = del.getAttribute("data-mark-del");
       var id = del.getAttribute("data-id");
-      var marks = del.closest(".marks");
+      var marks = del.closest(".marks, .entry-note");
       if (!marks) return;
       /* ★ 删除不可逆，先确认；确认后 htmx 局部刷新（不跳顶） */
-      var label = kind === "highlight" ? "划线" : "批注";
+      var label = kind === "highlight" ? "划线" : (kind === "digest" ? "全文笔记" : "批注");
       if (!confirm("删除这条" + label + "？此操作不可撤销。")) return;
       marksHxPost("/wiki/mark/delete", {
         source_type: marks.getAttribute("data-source-type"),
@@ -3357,28 +3534,33 @@
     }
   });
 
-  /* 编辑弹框：**列表**与**正文 inline 高亮**共用这一套。
-     ★ 为什么要抽出来：两个入口（底部列表的「编辑」、hover 浮层的「编辑」）若各写
-       一份，占位文案/空值校验/提交字段迟早漂成两种行为。
-     ★ 划线编辑的是备注（note，可清空 = 撤掉备注），批注编辑的是正文（body，不可空）
-       —— 语义由后端 core.marks.edit_mark 定，这里只负责形态。
-     opts = {kind, id, cur, rect, source:{type,id}} */
+  /* 编辑弹框：**列表**、**正文 inline 高亮**与**全文笔记**共用这一套。
+     ★ 为什么要抽出来：多个入口若各写一份，占位文案/空值校验/提交字段迟早漂成
+       两种行为。
+     ★ 划线编辑的是备注（note，可清空 = 撤掉备注），批注编辑的是正文（body，不可空），
+       全文笔记（digest）编辑的是整篇素材（支持多行、限额由后端守；清空 = 删除）
+       —— 语义由后端 core.marks.edit_mark / add_note 定，这里只负责形态。
+     opts = {kind, id, cur, rect, source:{type,id}, compose?:bool} */
   function marksOpenEditor(opts) {
-    var kind = opts.kind === "annotation" ? "annotation" : "highlight";
+    var kind = opts.kind === "annotation" ? "annotation"
+             : (opts.kind === "digest" ? "digest" : "highlight");
     var id = opts.id;
     var source = opts.source;
-    if (!id || !source || !source.type || !source.id) return;
+    /* compose = 页头「记笔记」入口：一条来源一条、没有 id，提交走 /wiki/note */
+    if ((!id && !opts.compose) || !source || !source.type || !source.id) return;
     var rect = opts.rect || { left: 12, bottom: 12 };
     marksRemoveFloating();
     marksHoverHide();          /* hover 按钮让位，别和输入框叠在一起 */
 
     var pop = document.createElement("div");
-    pop.className = "mark-annotate-pop";
+    pop.className = "mark-annotate-pop" + (kind === "digest" ? " note-pop" : "");
     var ta = document.createElement("textarea");
     ta.value = opts.cur || "";
-    ta.placeholder = kind === "annotation"
+    ta.placeholder = kind === "digest"
+      ? "整理整篇的摘要 / 素材 / 批注…（回车保存，Shift+回车换行；清空保存即删除）"
+      : (kind === "annotation"
       ? "批注内容…（回车保存，Shift+回车换行）"
-      : "给这条划线写点备注…（回车保存，可留空以清除备注）";
+      : "给这条划线写点备注…（回车保存，可留空以清除备注）");
     var actions = document.createElement("div");
     actions.className = "mark-annotate-actions";
     var okBtn = document.createElement("button");
@@ -3396,6 +3578,21 @@
     marksPop = pop;
 
     function submit() {
+      if (kind === "digest") {
+        /* 全文笔记一条来源一条，新建与编辑都 upsert 到 /wiki/note（target 是 #note-…）；
+           清空保存即删除——否则「不能为空」会让用户没法通过清空来删掉笔记。 */
+        if (!ta.value.trim() && (opts.cur || "").trim()
+            && !confirm("清空全文笔记即删除这条笔记，确定吗？")) return;
+        marksRemoveFloating();
+        marksHoverHide();
+        window.htmx.ajax("POST", "/wiki/note", {
+          target: "#note-" + source.type + "-" + source.id,
+          swap: "outerHTML",
+          values: { source_type: source.type, source_id: source.id, body: ta.value },
+          headers: { "X-CSRFToken": getCookie("csrftoken") }
+        });
+        return;
+      }
       if (kind === "annotation" && !ta.value.trim()) {
         window.toast("批注内容不能为空", 2500); return;
       }
@@ -3422,17 +3619,37 @@
     setTimeout(function () { ta.focus(); }, 0);
   }
 
-  /* 底部列表的「编辑」按钮 → 同一套弹框 */
+  /* 底部列表 / 笔记卡的「编辑」按钮 → 同一套弹框 */
   function marksShowEditPop(btn) {
-    var marks = btn.closest(".marks");
+    var marks = btn.closest(".marks, .entry-note");
     if (!marks) return;
+    var kind = btn.getAttribute("data-mark-edit");
+    /* ★ 多行正文绝不塞进 data-cur 属性回读：从展示块 textContent 取 */
+    var cur = kind === "digest"
+      ? ((marks.querySelector(".entry-note-body") || {}).textContent || "")
+      : (btn.getAttribute("data-cur") || "");
     marksOpenEditor({
-      kind: btn.getAttribute("data-mark-edit"),
+      kind: kind,
       id: btn.getAttribute("data-id"),
-      cur: btn.getAttribute("data-cur") || "",
+      cur: cur,
       rect: btn.getBoundingClientRect(),
       source: { type: marks.getAttribute("data-source-type"),
                 id: marks.getAttribute("data-source-id") }
+    });
+  }
+
+  /* 页头「记笔记」按钮：一条来源一条，已有内容则预填以便直接改 */
+  function noteOpenCompose(btn) {
+    var st = btn.getAttribute("data-source-type");
+    var sid = btn.getAttribute("data-source-id");
+    if (!st || !sid) return;
+    var card = document.getElementById("note-" + st + "-" + sid);
+    var bodyEl = card && card.querySelector(".entry-note-body");
+    marksOpenEditor({
+      kind: "digest", compose: true,
+      cur: bodyEl ? bodyEl.textContent : "",
+      rect: btn.getBoundingClientRect(),
+      source: { type: st, id: sid }
     });
   }
 

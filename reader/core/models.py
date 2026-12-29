@@ -468,6 +468,32 @@ class FeedTitleStrategy(models.Model):
         return f"feed:{self.feed_id} title_strategy={'on' if self.enabled else 'off'}"
 
 
+class ReadingPref(models.Model):
+    """「阅读模式」默认：给**单个源**或**整个分类**定一种视图 + 展开组合。
+
+    ★ 只有两种模式（用户 2026-12-10 需求 3）：视图与展开是**绑死的** ——
+      `list` = 列表 + 手风琴、`mag` = 杂志 + 覆盖。拆成「默认视图 + 展开方式」
+      两个三态只会造出「杂志 + 手风琴」这种没人要的组合，还让人多点一次。
+    ★ 「跟随上一级」= **没有这一行**，不存空串行：feed 没行看分类，分类没行
+      看全局。空行既让表变脏，也分不清「显式跟随」和「从没设过」。
+    ★ `kind` + `target_id` 一张表装两级：源用 `("feed", feed_id)`，分类用
+      `("cat", category_id)`。分类 id 是 Miniflux 的分类 id（不是本地主键）。
+    ★ 纯展示层：不写 Miniflux、不进分级/总结/搜索/清洗链路。
+    """
+
+    KIND_CHOICES = [("feed", "单个源"), ("cat", "整个分类")]
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES)
+    target_id = models.IntegerField()
+    mode = models.CharField(max_length=8, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [("kind", "target_id")]
+
+    def __str__(self):
+        return f"{self.kind}:{self.target_id} mode={self.mode or '-'}"
+
+
 class EntryTranslation(models.Model):
     """条目标题译文。一个 entry 只有一行；重译是覆盖，不堆历史。
 
@@ -682,11 +708,23 @@ class Annotation(models.Model):
 
     ★ 没有 quoted_text（那是划线的职责），但可以带 anchor 定位到具体位置。
     ★ 阶段 1 同样整篇级：body 就是我对这篇文章/这份报告的一段看法。
+
+    ★★ 2026-12-22 新增 `kind="digest"`（全文笔记）：针对**整篇**的素材/他人观点
+       （例如手工整理的 AI 摘要、播客/视频的 externally 总结），anchor 恒为空。
+       **它不是「我的判断」**：判断仍只来自我敲的字，笔记层只供给 quote、绝不进
+       judge，这是受控放宽而非推翻哲学（见 core/ingest.SYSTEM 第四层）。
+       用条件唯一索引钉死「一个来源至多一条活着的全文笔记」，软删后可复活/重写。
+       所有只读痕迹消费点（list_marks / mark_counts / 周报 / 正文回填）必须显式
+       排除 digest，否则会把整段摘要误当成我的批注（见 verify_wiki.py 契约）。
     """
+
+    KINDS = (("annotation", "批注"), ("digest", "全文笔记"))
+    DIGEST = "digest"
 
     source_type = models.CharField(max_length=12, choices=SOURCE_TYPES, db_index=True)
     source_id = models.CharField(max_length=120, db_index=True)
-    body = models.TextField()                              # 我的判断
+    body = models.TextField()                              # 批注=我的判断；digest=素材/他人观点
+    kind = models.CharField(max_length=16, choices=KINDS, default="annotation", db_index=True)
     anchor = models.CharField(max_length=200, blank=True, default="")
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -696,6 +734,13 @@ class Annotation(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["source_type", "source_id", "created_at"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source_type", "source_id"],
+                condition=models.Q(kind="digest", deleted_at__isnull=True),
+                name="uniq_annotation_digest_live",
+            ),
+        ]
 
     def __str__(self):
         return f"annotation {self.source_type}:{self.source_id} {self.body[:24]}"

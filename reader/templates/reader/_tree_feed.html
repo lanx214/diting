@@ -7,12 +7,18 @@
     data-cfg="{% if f.has_cfg %}1{% else %}0{% endif %}"
     data-disabled="{% if f.disabled %}1{% else %}0{% endif %}"
     data-translate="{% if f.translate %}1{% else %}0{% endif %}"
-    data-title-strategy="{% if f.title_strategy %}1{% else %}0{% endif %}">
+    data-title-strategy="{% if f.title_strategy %}1{% else %}0{% endif %}"
+    data-pref-mode="{{ f.pref_mode|default:'' }}"
+    data-pref-eff="{{ f.pref_eff|default:'' }}"
+    data-pref-src="{{ f.pref_src|default:'' }}">
   <div class="node-row">
     <span class="spacer"></span>
     <img class="favicon" src="{{ f.icon_url }}" alt="" loading="lazy">
     {% if f.has_cfg %}<span class="lmark" title="已配置分级判据（{{ f.cfg_from }}）">L</span>{% endif %}
-    <a href="/?sel=feed:{{ f.id }}&{{ nav_qs }}" hx-get="/hx/entries?sel=feed:{{ f.id }}&{{ nav_qs }}"
+    {% comment %}★ 2026-12-10：源链接用 `nav_qs_feed`（不带 layout）——每个源按自己的阅读模式打开。
+    `data-pref-mode` 是**本源自设**的值（空串 = 跟随上一级，菜单 ✓ 认它）；
+    `data-pref-eff` 是解析后生效的值、`data-pref-src` 是来源（feed / cat / 空）。{% endcomment %}
+    <a href="/?sel=feed:{{ f.id }}&{{ nav_qs_feed }}" hx-get="/hx/entries?sel=feed:{{ f.id }}&{{ nav_qs_feed }}"
        hx-target="#entry-list" hx-push-url="true" title="{{ f.title }}"
        draggable="false">{{ f.title }}</a>
     {% if f.disabled %}<span class="pause" title="已暂停刷新（Do not refresh this feed）">⏸</span>{% endif %}

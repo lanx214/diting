@@ -18,7 +18,9 @@
   <li class="node cat {% if cat.unread %}has-unread{% endif %} {% if sel_kind == 'cat' and sel_id == cat.id %}active{% endif %}"
       data-cat="{{ cat.id }}"
       data-ord="{% if cat.layer_ordered %}1{% else %}0{% endif %}"
-      data-empty="{% if cat.feeds %}0{% else %}1{% endif %}">
+      data-empty="{% if cat.feeds %}0{% else %}1{% endif %}"
+      data-pref-mode="{{ cat.pref_mode|default:'' }}"
+      data-pref-eff="{{ cat.pref_eff|default:'' }}">
     <div class="node-row">
       {% comment %}★ 手柄才是拖动的起点（分类行 / 目录行**不整行可拖**）：行里还有链接
         和展开箭头，290px 宽的侧栏整行拖一不留神就改了一层的顺序。手柄常驻占位、

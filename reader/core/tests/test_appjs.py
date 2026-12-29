@@ -170,3 +170,110 @@ class NeedConfirmWiringTest(SimpleTestCase):
         broken = src.replace('body.confirm = "1";', "")
         self.assertNotEqual(broken, src, "反证没生效：源码里找不到那行")
         self.assertFalse(handles_need_confirm(broken))
+
+
+class CuriosityKeyContractTest(SimpleTestCase):
+    """好奇弹窗的键盘契约：Ctrl/⌘+Enter 提交、Enter 换行、Esc 关（用户 2026-12-10）。
+
+    ★ 用户原话：「好奇的文本框无法通过键盘发送」。根因不是没写快捷键，而是
+      Esc 监听写成 `{once:true}`：写问题时按下任意键就把监听消耗掉，之后再
+      没有任何键盘处理 —— 弹窗只能点按钮关，Ctrl+Enter 也没人接。
+    ★ 纯静态守三件事：快捷键还在、监听没退回 once、关窗要摘监听（否则
+      document 上留一个永不释放的处理器，每开一次弹窗叠一个）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index("function curiosityDialog(")
+        cls.body = src[start:src.index("function questionEditor(", start)]
+
+    def test_ctrl_enter_submits(self):
+        self.assertIn('e.key === "Enter" && (e.ctrlKey || e.metaKey)', self.body)
+        self.assertIn("submit()", self.body)
+
+    def test_plain_enter_is_left_to_newline(self):
+        # Enter 不拦：没有单独的 `e.key === "Enter"` 分支把它 preventDefault
+        self.assertNotIn('if (e.key === "Enter") {', self.body)
+
+    def test_listener_is_not_once_and_is_removed(self):
+        self.assertNotIn("once: true", self.body)
+        self.assertIn('removeEventListener("keydown", onDocKey, true)', self.body)
+
+    def test_hint_tells_the_shortcut(self):
+        self.assertIn("Ctrl/⌘+Enter", self.body)
+
+
+class ToTopContractTest(SimpleTestCase):
+    """回到顶部：按钮在页面上、两种滚动容器都接线、风琴式回到展开的那条。"""
+
+    def test_button_and_styles_exist(self):
+        html = (TPL / "reader" / "index.html").read_text("utf-8")
+        css = (STATIC / "app.css").read_text("utf-8")
+        self.assertIn('id="to-top"', html)
+        self.assertIn(".to-top {", css)
+        # 覆盖层 z-index 是 6：按钮必须更高，否则被正文压住
+        self.assertRegex(css, r"\.to-top \{[^}]*z-index: 7")
+
+    def test_both_scrollers_wired(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index("function syncToTop(")
+        body = src[start:start + 2600]
+        self.assertIn("readerPane()", body)
+        self.assertIn('getElementById("entry-list")', body)
+
+    def test_accordion_returns_to_open_entry(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        # 从「找展开条目」到「滚回它的行头」是两段函数，一起看
+        start = src.index("function openAccordionDetail(")
+        body = src[start:start + 3000]
+        # 找的是「当前展开的正文」而不是行顶
+        self.assertIn(".entry-detail", body)
+        self.assertIn("getBoundingClientRect", body)
+        self.assertIn(".entry-head", body)
+
+
+class FeedPrefMenuContractTest(SimpleTestCase):
+    """阅读模式的右键菜单：一对绑定模式（三项）+ 提交到 /feed-pref。
+
+    ★ 2026-12-10 需求 3 之后**不再**有「默认视图 / 展开方式」两条独立三态：
+      两个选项能拼出「杂志 + 手风琴」这种没人要的组合，还给源设两次。
+    """
+
+    def test_mode_pair_items(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index("function pushPrefItems(")
+        body = src[start:start + 1200]
+        # 三态：跟随上一级 / 列表+手风琴 / 杂志+覆盖，且都带 scope（源与分类共用）
+        self.assertIn('act: "pf-mode", scope: scope, value: ""', body)
+        self.assertIn('value: "list"', body)
+        self.assertIn('value: "mag"', body)
+        # ✓ 标出本级自设值，并把生效值写在「跟随」后面
+        self.assertIn('"✓ "', body)
+        self.assertIn("当前：", body)
+        # 跟随项的文案由调用方给（源说「上一级」、分类说「全局」）
+        self.assertIn('"跟随上一级"', src)
+        self.assertIn('"跟随全局"', src)
+        # 旧的六项口径必须彻底消失
+        self.assertNotIn("pf-layout", src)
+        self.assertNotIn("data-pref-layout", src)
+
+    def test_feed_and_cat_both_call_helpers(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        # def 一次 + 分类节点 + 源节点 = 3（分类先设默认、源再微调）
+        self.assertEqual(src.count("pushPrefItems(items, scope,"), 3)
+        # 分类分支的「跟随」叫「跟随全局」——分类之上没有别的分类
+        self.assertIn('"", "跟随全局")', src)
+        self.assertIn('"跟随上一级")', src)
+
+    def test_handler_posts_scope_and_mode(self):
+        src = (STATIC / "app.js").read_text("utf-8")
+        start = src.index('item.act === "pf-mode"')
+        body = src[start:start + 1800]
+        self.assertIn('postForm("/feed-pref", { scope: item.scope, mode: item.value })', body)
+        self.assertIn("location.reload", body)
+        # 改完摘掉 URL 上的 layout，否则会把新模式压死
+        # ★ 文本级剥离：searchParams.delete 会把 sel=cat:3 重编码成 sel%3A3
+        self.assertIn('qsDrop(location.href, "layout")', body)
+        self.assertNotIn("searchParams", body)
